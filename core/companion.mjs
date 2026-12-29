@@ -6,6 +6,8 @@ import {createObserver, calm, resources} from './observer.mjs'
 import {object} from './llm.mjs'
 import {DAY, transcript} from './memory.mjs'
 import {STYLES, cleanPersona} from './persona.mjs'
+import {current as moodNow, react, describe} from './mood.mjs'
+import {plan as planReply, planLine, bubbles, timing} from './delivery.mjs'
 
 const KEEP_RAW = 10        // recent turns always sent verbatim
 const SUMMARIZE_EVERY = 6  // older turns are folded into the summary in batches of this size
@@ -14,6 +16,9 @@ const BREAK_AFTER = 60 * 60000
 
 const SUMMARIZE = '把对话压缩成不超过150字的摘要，保留对方提到的事实、情绪和还没说完的话题，供后续对话参考。如果有已有摘要，把新增内容合并进去。'
 const EPISODE = '用一两句话（不超过80字）概括这次对话聊了什么、对方心情如何，以“对方”开头。'
+// As a person: asked to look something up, not searching on every factual question.
+const ASKED_TO_SEARCH = /查一下|查查|查一查|帮我查|搜一下|搜搜|帮我搜|上网看看|google|look (it )?up|search/i
+const OPENER_HUMAN = '你想起这个人，主动给对方发一条消息，不超过30字，口语，像平时发微信。有“想关心的事”就问起其中最重要的一件，否则随口接上“上次聊天”的话题。不要自我介绍，不要客套。'
 const OPENER = '对方刚打开页面，写一句开场白，不超过40字，像老朋友一样自然。如果有“想关心的事”，就问起其中最重要的一件；否则轻轻接上“上次聊天”的话题。不要罗列，不要说“根据记录”，不要自我介绍。'
 const BACKEND = '你是一个语音聊天伴侣的后台，替它查资料和多想一步。下面是通话最近的几句，请针对对方最后的请求给出结果，由语音伴侣转述给对方。用两三句口语化的中文，只说事实和结论，不要 Markdown、链接和列表。如果对方问的是以前聊过的事，根据“记忆”回答，记忆里没有就直说不记得。'
 const BACKEND_SEARCH = '需要最新信息时联网搜索，搜索词里不要出现对方的姓名、昵称或记忆中的个人信息。'
@@ -30,8 +35,9 @@ const filtered = err => err.code === 'content_filter'
 const isUser = turn => turn.role === 'user'
 const textSchema = key => object({[key]: {type: 'string'}})
 
-export function createCompanion({store, llm, memory, library = null, now = Date.now}) {
-  const observe = createObserver({llm})
+// With a `character` the companion talks as that person (see character.mjs, mood.mjs, delivery.mjs).
+export function createCompanion({store, llm, memory, library = null, character = null, random = Math.random, now = Date.now}) {
+  const observe = createObserver({llm, character})
   let conv = fresh()
   let jobs = Promise.resolve()
 
@@ -46,7 +52,9 @@ export function createCompanion({store, llm, memory, library = null, now = Date.
   }
 
   const status = () => ({enabled: store.data.enabled, count: store.data.memories.length})
-  const persona = () => cleanPersona(store.data.persona)
+  const persona = () => character ? {name: character.name, style: 'direct', custom: '', voice: character.voice} : cleanPersona(store.data.persona)
+  // The character's state at this moment; how they feel about this person is kept with what is remembered of them.
+  const feeling = () => moodNow(store.data.mood, character.name, now(), character.days)
 
   // A web search can use more tokens than the deployment allows per minute. The answer then goes
   // ahead without it, and says so, rather than failing. `request(search)` builds {instructions, input}.
@@ -76,7 +84,8 @@ export function createCompanion({store, llm, memory, library = null, now = Date.
   // The same, with the outline and the passages for what is being talked about. `located` tells how the
   // passages were found: by the model placing the question, or (when that failed) by the index alone.
   async function bookFor(turns, text) {
-    const r = await reading().catch(() => null)
+    // A person who has read a book talks about it from memory, not from an index.
+    const r = character ? null : await reading().catch(() => null)
     if (!r) return null
     const outline = await library.map(r.id, r.upTo).catch(() => '')
     const place = outline && turns.some(isUser) ? await locate(r, outline, turns).catch(() => null) : null
@@ -100,10 +109,10 @@ export function createCompanion({store, llm, memory, library = null, now = Date.
     store.save()
   }
 
-  function assemble(c, prefs, memories, channel, search = false, book = null, extra = '') {
+  function assemble(c, prefs, memories, channel, search = false, book = null, extra = '', inner = {}) {
     const d = store.data
     return buildContext({
-      prefs, channel, memories, search, book, extra, persona: persona(), enabled: d.enabled, profile: d.profile, episode: d.episodes.at(-1) || null,
+      prefs, channel, memories, search, book, extra, character, ...inner, persona: persona(), enabled: d.enabled, profile: d.profile, episode: d.episodes.at(-1) || null,
       summary: c.summary, recent: c.turns.slice(c.summarizedUpTo), observation: c.observation, riskPeak: c.riskPeak, now: now()
     })
   }
@@ -184,7 +193,8 @@ export function createCompanion({store, llm, memory, library = null, now = Date.
     ].filter(Boolean).join('\n')
     try {
       const {name, style} = persona()
-      const {opener} = await llm.json({name: 'opener', instructions: '你是 AI 聊天伴侣“' + name + '”。' + STYLES[style].text + OPENER, schema: textSchema('opener'), effort: 'none', timeout: 8000, input: facts})
+      const instructions = character ? '你是' + name + '。' + character.profile.slice(0, 600) + '\n\n' + OPENER_HUMAN : '你是 AI 聊天伴侣“' + name + '”。' + STYLES[style].text + OPENER
+      const {opener} = await llm.json({name: 'opener', instructions, schema: textSchema('opener'), effort: 'none', timeout: 8000, input: facts})
       return {text: opener.trim().slice(0, 80), followups: due.map(f => f.id)}
     } catch {
       return none
@@ -250,10 +260,10 @@ export function createCompanion({store, llm, memory, library = null, now = Date.
       const c = conv
       const opener = await makeOpener(prefs)
       // The user may have started talking, or left, while the opener was being written.
-      if (!opener.text || c !== conv || c.turns.length) return {opener: '', name: persona().name, memory: status()}
+      if (!opener.text || c !== conv || c.turns.length) return {opener: '', name: persona().name, human: !!character, memory: status()}
       c.turns.push({role: 'assistant', content: opener.text, channel: 'text', at: now()})
       c.openerFollowups = opener.followups
-      return {opener: opener.text, name: persona().name, memory: status()}
+      return {opener: opener.text, name: persona().name, human: !!character, memory: status()}
     },
     close: finish,
 
@@ -267,16 +277,28 @@ export function createCompanion({store, llm, memory, library = null, now = Date.
       note(c, observation)
       const t1 = now()
       // No web searches on what may be a crisis: the reply should stay with the person.
-      const search = prefs.search !== false && observation.risk < 2
+      const search = prefs.search !== false && observation.risk < 2 && (!character || ASKED_TO_SEARCH.test(message))
+      // As a person: what was said lands on the mood, and chance and mood decide how much gets said.
+      let state = null, shape = null, inner = {}
+      if (character) {
+        state = feeling()
+        if (observation.risk < 2) {
+          state = react(state, observation.feel, observation.feelIntensity, random)
+          shape = planReply({state, observation, message, random})
+          inner = {mood: describe(state), plan: planLine(shape)}
+        }
+        store.data.mood = {valence: state.valence, energy: state.energy, warmth: state.warmth, at: state.at}
+        store.save()
+      }
       const write = async book => {
-        const context = assemble(c, prefs, memories, 'text', search, book)
+        const context = assemble(c, prefs, memories, 'text', search, book, '', inner)
         const offline = () => {
-          const {instructions, input} = assemble(c, prefs, memories, 'text', false, book, SEARCH_LIMITED)
+          const {instructions, input} = assemble(c, prefs, memories, 'text', false, book, SEARCH_LIMITED, inner)
           return {instructions, input}
         }
         return {context, reply: await ask(on => on ? {instructions: context.instructions, input: context.input} : offline(), search, {signal})}
       }
-      let context = assemble(c, prefs, memories, 'text', search, book)
+      let context = assemble(c, prefs, memories, 'text', search, book, '', inner)
       let answer, blocked = false, searched = false, limited = false, withoutPassages = false, tokens = null
       try {
         let out
@@ -305,11 +327,21 @@ export function createCompanion({store, llm, memory, library = null, now = Date.
         if (blocked && observation.risk === 1) note(c, {...observation, risk: 2})
         answer = c.observation.risk >= 2 ? CRISIS_FALLBACK : FILTERED_FALLBACK
       }
+      // As a person the reply arrives as separate messages, each after the time it would take to type.
+      let messages = null
+      if (character && shape && !blocked) {
+        const list = bubbles(answer)
+        if (list.length) {
+          answer = list.join('\n')
+          messages = timing(list, {elapsed: now() - t1, state, random})
+        }
+      }
       c.turns.push({role: 'assistant', content: answer, channel: 'text', at: now()})
       housekeeping(c)
-      const suggestBreak = !c.breakSuggested && now() - c.startedAt >= BREAK_AFTER
+      const suggestBreak = !character && !c.breakSuggested && now() - c.startedAt >= BREAK_AFTER
       if (suggestBreak) c.breakSuggested = true
-      return {answer, safety: safetyFor(c), suggestBreak, trace: {...context.trace, blocked, searched, limited, withoutPassages, tokens, ms: {prepare: t1 - t0, reply: now() - t1}}}
+      const felt = state && {valence: state.valence, energy: state.energy, warmth: state.warmth, note: state.note, feel: state.feel || '无感', plan: shape}
+      return {answer, messages, safety: safetyFor(c), suggestBreak, trace: {...context.trace, mood: felt, blocked, searched, limited, withoutPassages, tokens, ms: {prepare: t1 - t0, reply: now() - t1}}}
     },
 
     // A voice call begins: hand the live model the same context a text turn would get.
@@ -319,8 +351,8 @@ export function createCompanion({store, llm, memory, library = null, now = Date.
       const memories = [...(c.turns.some(isUser) ? await recall(c, {limit: 4}) : []), ...memory.salient(6)]
         .filter((m, i, all) => all.findIndex(other => other.id === m.id) === i).slice(0, 8)
       for (const m of memories) c.voice.sent.add(m.id)
-      const book = await reading().catch(() => null)
-      return assemble(c, {}, memories, 'voice', false, book).instructions
+      const book = character ? null : await reading().catch(() => null)
+      return assemble(c, {}, memories, 'voice', false, book, '', character ? {mood: describe(feeling())} : {}).instructions
     },
     // Transcript fragments arrive per role. Returns null, or a promise of {thinking, directive, safety}
     // to pass on to the live session.

@@ -4,7 +4,7 @@ import {readFile, writeFile, rename, mkdir} from 'node:fs/promises'
 import {dirname} from 'node:path'
 import {randomUUID} from 'node:crypto'
 
-const empty = () => ({version: 1, enabled: true, persona: null, reading: null, profile: '', reflectedAt: 0, memories: [], followups: [], episodes: []})
+const empty = () => ({version: 1, enabled: true, persona: null, reading: null, mood: null, profile: '', reflectedAt: 0, memories: [], followups: [], episodes: []})
 
 export async function createStore(file) {
   let data = empty()

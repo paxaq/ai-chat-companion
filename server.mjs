@@ -11,6 +11,7 @@ import {createCompanion} from './core/companion.mjs'
 import {preferenceLine,cleanName,modeOf} from './core/context.mjs'
 import {personaOptions} from './core/persona.mjs'
 import {createLibrary} from './core/book.mjs'
+import {loadCharacter} from './core/character.mjs'
 try{process.loadEnvFile(process.env.HOME+'/.config/personal-lab/.env')}catch{}
 const e=process.env,port=Number(e.PORT||4174),lan=e.COMPANION_HOST
 const host=lan||'127.0.0.1'
@@ -18,9 +19,36 @@ const dir=e.HOME+'/.config/ai-chat-companion/'
 const token=randomBytes(20).toString('hex')
 const server=lan?https.createServer({key:await readFile(dir+'key.pem'),cert:await readFile(dir+'cert.pem')}):http.createServer()
 const llm=createLLM({baseUrl:e.AZURE_OPENAI_BASE_URL||'',key:e.AZURE_OPENAI_API_KEY||'',model:e.AZURE_OPENAI_LUNA_DEPLOYMENT,embeddingModel:e.AZURE_OPENAI_EMBEDDING_DEPLOYMENT})
-const store=await createStore(e.COMPANION_DATA||dir+'memory.json')
 const library=createLibrary({dir:e.COMPANION_BOOKS||dir+'books',embed:llm.embed})
-const companion=createCompanion({store,llm,library,memory:createMemory({store,llm,similarity:createSimilarity({embed:llm.embed})})})
+const character=await loadCharacter(e.COMPANION_CHARACTER||dir+'character.json')
+async function make(file){
+ const store=await createStore(file)
+ return createCompanion({store,llm,library,character,memory:createMemory({store,llm,similarity:createSimilarity({embed:llm.embed})})})
+}
+// Without a character there is one user and one companion. With one, anyone may talk to that person, so each
+// visitor (a cookie) gets a conversation and a memory of their own, in a file of their own.
+const single=character?null:await make(e.COMPANION_DATA||dir+'memory.json')
+const peopleDir=e.COMPANION_PEOPLE||(e.COMPANION_DATA?e.COMPANION_DATA+'.people/':dir+'people/')
+const people=new Map()
+const visitor=req=>req.headers.cookie?.match(/(?:^|; )visitor=([0-9a-f]{24})(?:;|$)/)?.[1]
+// Resolves to the caller's companion, or to null for a visitor who has not loaded the page yet.
+function companionFor(req){
+ if(single)return single
+ const id=visitor(req)
+ if(!id)return null
+ let entry=people.get(id)
+ if(!entry){
+  people.set(id,entry={companion:make(peopleDir+id+'.json'),used:0})
+  // Kept in memory for the 200 most recent visitors; an older one is closed, which writes its memory.
+  if(people.size>200){
+   const [oldest,old]=[...people].sort((a,b)=>a[1].used-b[1].used)[0]
+   people.delete(oldest)
+   old.companion.then(c=>c.close(),()=>{})
+  }
+ }
+ entry.used=Date.now()
+ return entry.companion
+}
 function valid(req){
  return (lan?[host]:[host,'localhost']).includes(req.headers.host?.split(':')[0])&&
  req.headers.origin===(lan?'https://':'http://')+req.headers.host&&req.headers.host.endsWith(':'+port)
@@ -29,24 +57,24 @@ const authorized=req=>!lan||req.headers.cookie?.split('; ').includes('companion=
 const prefs=data=>({name:cleanName(data?.name),mode:modeOf(data),search:data?.search!==false})
 // Every API call is a same-origin JSON POST. A thrown number is the HTTP status to answer with.
 const api={
- '/api/open':data=>companion.open(prefs(data)),
- '/api/close':()=>{companion.close();return {}},
- '/api/chat':(data,signal)=>{
+ '/api/open':(data,signal,companion)=>companion.open(prefs(data)),
+ '/api/close':(data,signal,companion)=>{companion.close();return {}},
+ '/api/chat':(data,signal,companion)=>{
   const message=typeof data?.message==='string'?data.message.trim().slice(0,1500):''
   if(!message)throw 400
   return companion.reply(message,prefs(data),{signal})
  },
- '/api/persona':async data=>{
+ '/api/persona':async(data,signal,companion)=>{
   if(data?.op==='set')await companion.setPersona(data.persona)
   else if(data?.op!=='get')throw 400
   return {persona:companion.persona(),...personaOptions}
  },
- '/api/book':async data=>{
+ '/api/book':async(data,signal,companion)=>{
   if(data?.op==='read')await companion.setReading({book:data.book,upTo:data.upTo})
   else if(data?.op!=='list')throw 400
   return companion.books()
  },
- '/api/memory':async data=>{
+ '/api/memory':async(data,signal,companion)=>{
   if(data?.op==='remove'&&typeof data.id==='string')await companion.remove(data.id)
   else if(data?.op==='wipe')await companion.wipe()
   else if(data?.op==='enable')await companion.setEnabled(data.enabled===true)
@@ -62,7 +90,9 @@ async function call(req,res){
   let raw=''
   req.setEncoding('utf8')
   for await(const chunk of req){raw+=chunk;if(raw.length>8000)throw 413}
-  const result=await api[req.url](raw?JSON.parse(raw):{},abort.signal)
+  const companion=await companionFor(req)
+  if(!companion)throw 403
+  const result=await api[req.url](raw?JSON.parse(raw):{},abort.signal,companion)
   res.writeHead(200,{'Content-Type':'application/json; charset=utf-8'}).end(JSON.stringify(result))
  }catch(err){
   if(!res.headersSent)res.writeHead(typeof err==='number'?err:err instanceof SyntaxError?400:502).end()
@@ -78,15 +108,20 @@ server.on('request',async(req,res)=>{
  if(req.method==='POST'&&Object.hasOwn(api,req.url))return call(req,res)
  const p=req.url.split('?')[0]
  if(!['/','/app.js','/style.css','/voice.js'].includes(p))return res.writeHead(404).end()
+ // A first page load makes the browser a visitor.
+ if(p==='/'&&character&&!visitor(req))res.setHeader('Set-Cookie','visitor='+randomBytes(12).toString('hex')+'; Path=/; Max-Age=31536000; HttpOnly; SameSite=Strict'+(lan?'; Secure':''))
  res.setHeader('Content-Type',({"/":"text/html","/style.css":"text/css"}[p]||'text/javascript')+'; charset=utf-8')
  res.end(await readFile(new URL('./web'+(p==='/'?'/index.html':p),import.meta.url)))
 })
 const hub=new WebSocketServer({noServer:true,maxPayload:65536})
-server.on('upgrade',(req,socket,head)=>{
+// One call at a time, whoever is calling: the live deployment has room for one.
+server.on('upgrade',async(req,socket,head)=>{
  if(req.url!='/voice'||!valid(req)||!authorized(req)||hub.clients.size)return socket.destroy()
- hub.handleUpgrade(req,socket,head,client=>hub.emit('connection',client))
+ const companion=await Promise.resolve(companionFor(req)).catch(()=>null)
+ if(!companion||hub.clients.size)return socket.destroy()
+ hub.handleUpgrade(req,socket,head,client=>hub.emit('connection',client,companion))
 })
-hub.on('connection',client=>{
+hub.on('connection',(client,companion)=>{
  if(!e.AZURE_OPENAI_API_KEY||!e.AZURE_OPENAI_LIVE_WS_URL)return client.close(1011)
  const live=new WS(e.AZURE_OPENAI_LIVE_WS_URL,{headers:{'api-key':e.AZURE_OPENAI_API_KEY},handshakeTimeout:10000})
  let i=0,ready=false,idleTimer,idleSeconds=90,search=true
@@ -113,7 +148,8 @@ hub.on('connection',client=>{
    if([30,60,90,120,180,300].includes(data.idle))idleSeconds=data.idle
    resetIdle()
   }
-  if(data?.mode){search=data.search!==false;append('instructions','最新聊天偏好：'+preferenceLine(data))}
+  // A person is not switched between chat modes.
+  if(data?.mode){search=data.search!==false;if(!character)append('instructions','最新聊天偏好：'+preferenceLine(data))}
   if(typeof data?.line==='string'&&data.line)append('commentary',data.line.slice(0,120))
  })
  live.on('message',data=>{
@@ -144,7 +180,8 @@ server.listen(port,host,()=>console.log(lan?'https://'+host+':'+port+'/join/'+to
 // On shutdown, give the conversation in progress a few seconds to be written into memory.
 for(const signal of ['SIGINT','SIGTERM'])process.once(signal,async()=>{
  for(const client of hub.clients)client.close()
- companion.close()
- await Promise.race([companion.idle(),new Promise(done=>setTimeout(done,8000))])
+ const open=await Promise.all(single?[single]:[...people.values()].map(entry=>entry.companion.catch(()=>null)))
+ for(const companion of open)companion?.close()
+ await Promise.race([Promise.all(open.map(companion=>companion?.idle())),new Promise(done=>setTimeout(done,8000))])
  process.exit(0)
 })

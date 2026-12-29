@@ -36,7 +36,24 @@ function topic(){
 }
 let messages=[],voice,phase='off',generation=0,request,muted=false,parts={}
 // opener: something the server suggests asking about. lastTrace: what the last text turn was built from.
-let opener='',lastTrace=null,opening=0,armed=false,companion='听屿'
+let opener='',lastTrace=null,opening=0,armed=false,companion='听屿',human=false
+// The companion's name appears in the dialogs' fixed text; it is whoever the server says it is.
+const named=[]
+for(const root of document.querySelectorAll('dialog')){
+ const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT)
+ for(let node;node=walker.nextNode();)if(node.data.includes('听屿'))named.push([node,node.data])
+}
+// human: the companion talks as a person (a character file on the server), not as an assistant.
+function brand(){
+ document.body.classList.toggle('human',human)
+ document.title=human?companion:companion+' · AI 聊天伴侣'
+ $('#brand').textContent=companion
+ $('h1').textContent=human?companion:'今天，想聊点什么？'
+ $('#message').placeholder=human?'发消息':'说点什么'
+ $('footer').textContent=human?companion+' 的 AI 分身 · 说的话不代表本人':companion+'是 AI，回复可能有误'
+ for(const [node,original] of named)node.data=original.replaceAll('听屿',companion)
+}
+const wait=ms=>new Promise(done=>setTimeout(done,ms))
 async function post(path,data,signal){
  const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal})
  if(!r.ok)throw Error()
@@ -90,7 +107,7 @@ function rich(node,text){
  node.append(text.slice(last))
 }
 function update(){
- $('#hello').textContent=opener||hints[prefs.mode]
+ $('#hello').textContent=opener||(human?'':hints[prefs.mode])
  document.querySelectorAll('[data-mode]').forEach(el=>el.setAttribute('aria-pressed',el.dataset.mode===prefs.mode))
  const calling=phase==='off'?'开始语音聊天':phase==='pending'?'取消连接':'结束对话'
  $('#call').innerHTML=icon(phase==='off'?'mic':'end')+'<span>'+calling+'</span>'
@@ -104,11 +121,10 @@ function update(){
  $('#mute').innerHTML=icon(muted?'mute':'mic')
  $('#mute').title=muted?'取消静音':'静音麦克风'
  $('#mute').setAttribute('aria-label',$('#mute').title)
- message.readOnly=!!request
  $('#send').disabled=!!request||!message.value.trim()
  $('#topic').disabled=!!request||phase==='pending'
  $('#voiceState').hidden=phase==='off'&&!request
- if(request)$('#voiceState').textContent='正在回复…'
+ if(request)$('#voiceState').textContent=human?companion+' 正在输入…':'正在回复…'
  if(phase==='pending')$('#voiceState').textContent='正在连接…'
  if(phase==='live')tick()
 }
@@ -124,7 +140,7 @@ function animate(){
 function send(data){voice?.update(JSON.stringify(data))}
 function schedule(){
  clearTimeout(topicTimer)
- if(phase!=='live'||muted||!prefs.proactive||prefs.mode==='listen'||nudged||paused)return
+ if(human||phase!=='live'||muted||!prefs.proactive||prefs.mode==='listen'||nudged||paused)return
  topicTimer=setTimeout(()=>{
   if($('dialog[open]'))return
   nudged=true
@@ -152,8 +168,13 @@ async function begin(){
  opener=''
  try{
   const r=await post('/api/open',prefs)
-  companion=r.name||companion
-  if(current===opening&&!messages.length&&phase==='off'){opener=r.opener||'';update()}
+  companion=r.name||companion;human=!!r.human;brand()
+  if(current===opening&&!messages.length&&phase==='off'){
+   // A person who thinks of you sends a message; an assistant offers a line to start from.
+   if(human&&r.opener)add('assistant',r.opener)
+   else opener=r.opener||''
+   update()
+  }
  }catch{}
 }
 // Help information shown once per conversation when the server sees signs of crisis.
@@ -170,7 +191,7 @@ function safety(info){
 function event(type,delta,m){
  if(type==='session.started'){
   phase='live';startedAt=Date.now();clock=setInterval(tick,1000);update();activity()
-  send({...prefs,line:opener||(prefs.name?prefs.name+'，':'')+'你好，我是'+companion+'。'+(prefs.proactive?topic():hints[prefs.mode])})
+  send({...prefs,line:human?opener||'喂？':opener||(prefs.name?prefs.name+'，':'')+'你好，我是'+companion+'。'+(prefs.proactive?topic():hints[prefs.mode])})
   opener=''
   schedule()
  }else if(type==='session.idle')stop('无互动，语音已断开。')
@@ -217,7 +238,14 @@ $('#composer').onsubmit=async ev=>{
  try{
   const r=await post('/api/chat',{...prefs,message:content},task.signal)
   if(task===request){
-   add('assistant',r.answer);safety(r.safety);lastTrace=r.trace
+   lastTrace=r.trace
+   // A person's reply comes as a few messages, each after the time it takes to type.
+   for(const part of r.messages||[{text:r.answer,delay:0}]){
+    if(part.delay)await wait(part.delay)
+    if(task!==request)return
+    add('assistant',part.text)
+   }
+   safety(r.safety)
    if(r.suggestBreak)notice('已经聊了一个小时了，要不要起来活动一下？')
   }
  }catch{
@@ -265,10 +293,10 @@ function when(time){
 function showMemory(m){
  const body=$('#memoryBody'),empty=!m.profile&&!m.memories.length&&!m.followups.length&&!m.episodes.length
  $('#memoryOn').checked=m.enabled
- $('#memoryHint').textContent=!m.enabled?'记忆已关闭。听屿不会用到下面的内容，也不会记下新的。':empty?'还没有记下什么。聊上几句之后，听屿整理出的要点会出现在这里。':'这些内容保存在这台电脑上，聊天时相关的部分会发给模型。'
+ $('#memoryHint').textContent=!m.enabled?'记忆已关闭。'+companion+'不会用到下面的内容，也不会记下新的。':empty?'还没有记下什么。聊上几句之后，'+companion+'整理出的要点会出现在这里。':'这些内容保存在运行'+companion+'的电脑上，聊天时相关的部分会发给模型。'
  $('#wipe').hidden=empty
  body.replaceChildren()
- if(m.profile)body.append(el('h3','听屿眼中的你'),el('p',m.profile))
+ if(m.profile)body.append(el('h3',companion+'眼中的你'),el('p',m.profile))
  const section=(title,items,label)=>{
   if(!items.length)return
   const list=el('ul')
@@ -369,7 +397,7 @@ $('#personaForm').onsubmit=async ev=>{
  const persona={name:$('#personaName').value,style:$('#personaStyles input:checked')?.value,custom:$('#personaCustom').value,voice:$('#personaVoice').value}
  try{
   const r=await post('/api/persona',{op:'set',persona})
-  companion=r.persona.name
+  companion=r.persona.name;brand()
   $('#persona').close();notice('人设已更新。')
  }catch{notice('保存失败，请稍后再试。')}
 }
@@ -382,7 +410,8 @@ $('#xrayOpen').onclick=()=>{
   for(const [name,value] of [
    ['人设',t.persona],
    ...(t.book?[['共读','《'+t.book.title+'》'+(t.book.upTo<t.book.total?'，读到第 '+t.book.upTo+' '+t.book.unit:'，全书')],['原文片段',t.withoutPassages?'被平台内容过滤拦下，这一轮没有带原文':t.book.passages.length?(t.book.located?'':'（模型定位失败，仅按索引检索）\n')+t.book.passages.map(p=>p.heading+'：'+p.text+'…').join('\n'):'这一轮没有用到']]:[]),
-   ['聊天方式',{casual:'随便聊聊',listen:'听我说',think:'理清思路'}[t.mode]],
+   ...(t.human?[]:[['聊天方式',{casual:'随便聊聊',listen:'听我说',think:'理清思路'}[t.mode]]]),
+   ...(t.mood?[['此刻的状态','心情 '+t.mood.valence+' · 精力 '+t.mood.energy+' · 对你 '+t.mood.warmth+'（-1 到 1）\n今天：'+t.mood.note+'\n这句话让它觉得：'+t.mood.feel],['这一轮的长度',t.mood.plan?t.mood.plan.count+' 条，每条不超过 '+t.mood.plan.chars+' 字':'不限（安全提示优先）']]:[]),
    ['联网查询',t.limited?'超出了模型部署的每分钟额度，这一轮没有联网':t.searched?'这一轮搜索了网络':t.search?'可用，这一轮没有用到':'未启用'],
    ['观察到的状态',o?o.tone+' · 需要'+o.need+' · 风险 '+o.risk+(o.source==='model'?'':'（未取得模型判断）'):'无'],
    ['取回的记忆',t.memories.length?t.memories.map(m=>m.text+'（相关度 '+m.sim+'）').join('\n'):t.memoryEnabled?'没有相关的记忆':'记忆已关闭'],

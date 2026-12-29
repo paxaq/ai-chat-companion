@@ -7,7 +7,7 @@ button,input,select,textarea{color:inherit;font:inherit}
 button{background:none;border:0;cursor:pointer;padding:0;display:inline-flex;align-items:center;justify-content:center;gap:8px;white-space:nowrap}
 button:disabled{opacity:.35;cursor:default}
 :focus-visible{outline:1px solid var(--ink);outline-offset:3px}
-[hidden]{display:none!important}
+[hidden],.human [data-classic]{display:none!important}
 svg,i{width:20px;height:20px;display:block;flex:none}
 p{margin:0;color:var(--soft)}
 

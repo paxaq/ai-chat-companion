@@ -14,6 +14,9 @@ import {createLLM} from '../core/llm.mjs'
 import {cleanPersona, DEFAULT_PERSONA} from '../core/persona.mjs'
 import {parseBook, chunk, importBook, createLibrary, bookId} from '../core/book.mjs'
 import {DIMENSIONS} from '../core/llm.mjs'
+import {cleanCharacter, loadCharacter} from '../core/character.mjs'
+import {today, current as moodNow, react, describe, sour, FEELS} from '../core/mood.mjs'
+import {plan, planLine, bubbles, timing} from '../core/delivery.mjs'
 
 const T0 = Date.UTC(2026, 11, 28, 12)
 
@@ -733,4 +736,144 @@ test('companion: when the platform refuses a prompt that quotes the book, the re
   assert.equal(out.trace.blocked, false)
   assert.deepEqual(out.trace.book.passages, [])
   assert.equal(llm.calls.filter(call => call.name === 'reply').length, 2)
+})
+
+// ---- talking as a person ----------------------------------------------------------------------
+
+const lin = cleanCharacter({name: '林舟', voice: 'ash', profile: '我叫林舟，在成都开了一家小书店。', examples: '对方：在吗\n你：在', days: ['今天店里很闲']})
+const fixedRandom = value => () => value
+
+test('character: needs a name and a profile; a missing file means there is none', async () => {
+  assert.equal(cleanCharacter({name: '林舟'}), null)
+  assert.equal(cleanCharacter({profile: '……'}), null)
+  assert.deepEqual(cleanCharacter({name: '林舟<b>', profile: ' 我 ', voice: 'nope', days: ['a', 3, '']}), {name: '林舟b', profile: '我', voice: 'cedar', examples: '', days: ['a']})
+  const dir = await mkdtemp(join(tmpdir(), 'character-'))
+  assert.equal(await loadCharacter(join(dir, 'none.json')), null)
+  await writeFile(join(dir, 'c.json'), JSON.stringify({name: '林舟', profile: '我叫林舟。'}))
+  assert.equal((await loadCharacter(join(dir, 'c.json'))).name, '林舟')
+  await writeFile(join(dir, 'bad.json'), '{')
+  await assert.rejects(loadCharacter(join(dir, 'bad.json')), /无法读取人物档案/)
+})
+
+test('mood: a date has one baseline for everyone, and days differ', () => {
+  const a = today('林舟', T0, ['甲', '乙', '丙'])
+  assert.deepEqual(today('林舟', T0 + 3600000, ['甲', '乙', '丙']), a)
+  const month = Array.from({length: 30}, (_, i) => today('林舟', T0 + i * DAY))
+  assert.ok(new Set(month.map(d => d.valence)).size > 20)
+  assert.ok(month.every(d => d.valence >= -.45 && d.valence <= .65 && d.energy >= .55 && d.energy <= .9))
+  assert.ok(month.some(d => d.valence < 0) && month.some(d => d.valence > .2))
+})
+
+test('mood: what is said moves it, a reaction fades in hours, a grudge in days', () => {
+  const start = moodNow(null, '林舟', T0)
+  assert.equal(start.warmth, 0)
+  const hurt = react(start, '被冒犯', 3, fixedRandom(.5))
+  assert.ok(hurt.valence < start.valence - .4 && hurt.warmth < -.4 && hurt.feel === '被冒犯')
+  assert.ok(sour(react(hurt, '被冒犯', 3, fixedRandom(.5))))
+  assert.ok(describe(react(hurt, '被冒犯', 3, fixedRandom(.5))).includes('不想装客气'))
+  // An apology mends how they feel about the person more than it lifts the mood.
+  const mended = react(hurt, '被道歉', 2, fixedRandom(.5))
+  assert.ok(mended.warmth > hurt.warmth + .2 && mended.valence > hurt.valence)
+  // The same push adds less and less: ten compliments do not reach the ceiling.
+  let glad = start
+  for (let i = 0; i < 10; i++) glad = react(glad, '被夸', 3, fixedRandom(.5))
+  assert.ok(glad.valence < 1 && glad.warmth < 1 && glad.valence > .6)
+  // Three hours on, the mood is back near the day's baseline; the coolness toward the person is still there.
+  const later = moodNow(hurt, '林舟', T0 + 3 * 3600000)
+  assert.ok(Math.abs(later.valence - today('林舟', T0).valence) < .05 && later.warmth < -.35)
+  assert.ok(Math.abs(moodNow(hurt, '林舟', T0 + 30 * DAY).warmth) < .01)
+  assert.deepEqual(react(start, '没有这种感觉', undefined, fixedRandom(.5)).feel, '无感')
+  assert.ok(FEELS.includes('被道歉'))
+})
+
+test('delivery: the reply is cut into messages, shaped by chance and by mood, and timed like typing', () => {
+  assert.deepEqual(bubbles('在。\n\n**刚**开完会。\n- 你呢？\n1. 第一\n2、第二（[来源](https://a.b)）\n3.5 元'), ['在', '刚开完会', '你呢？', '第一', '第二 3.5 元'])
+  assert.deepEqual(bubbles('  \n'), [])
+  const calmState = {valence: .1, energy: .6, warmth: 0}
+  assert.deepEqual(plan({state: calmState, random: fixedRandom(.1)}), {count: 1, chars: 14})
+  assert.deepEqual(plan({state: calmState, random: fixedRandom(.9)}), {count: 3, chars: 30})
+  // A real question gets more room; someone tired or put out gets less.
+  assert.deepEqual(plan({state: calmState, message: '你为什么回去读书', random: fixedRandom(.1)}), {count: 2, chars: 40})
+  assert.deepEqual(plan({state: {...calmState, energy: .1}, random: fixedRandom(.9)}), {count: 2, chars: 18})
+  assert.deepEqual(plan({state: {...calmState, warmth: -.6}, message: '为什么', random: fixedRandom(.9)}), {count: 1, chars: 14})
+  assert.ok(planLine({count: 1, chars: 14}).includes('回1条') && planLine({count: 1, chars: 14}).includes('别展开'))
+  const timed = timing(['好', '我等下把链接发你，你先看看合不合适'], {elapsed: 3000, random: fixedRandom(.5)})
+  assert.deepEqual(timed.map(m => m.text), ['好', '我等下把链接发你，你先看看合不合适'])
+  // The model's own delay already covered the first message; the second takes as long as it takes to type.
+  assert.equal(timed[0].delay, 300)
+  assert.ok(timed[1].delay > 1500 && timed[1].delay <= 4000)
+})
+
+test('context: a character replaces the assistant; who they are is fixed, how they feel is of the moment', () => {
+  const base = {character: lin, prefs: {mode: 'listen', name: '小周'}, recent: [{role: 'user', content: '在吗'}], observation: {...observation(0, '低落', '安慰'), source: 'model'}, mood: '你此刻的状态：心情平平。', plan: '这一轮回1条消息', now: T0}
+  const one = built(base)
+  assert.ok(one.fixed.startsWith('你就是林舟。') && one.fixed.includes('我叫林舟，在成都开了一家小书店。') && one.fixed.includes('对方：在吗\n你：在'))
+  for (const part of ['AI 聊天伴侣', '说话风格', '倾听为主', '心情平平', '这一轮回1条']) assert.ok(!one.fixed.includes(part), part)
+  const briefing = one.sent.at(-1).content
+  for (const part of ['对方让你这么称呼：小周', '你和这个人还不熟', '对方看起来：低落', '别讲道理', '心情平平', '这一轮回1条消息']) assert.ok(briefing.includes(part), part)
+  assert.ok(!briefing.includes('聊天方式'))
+  assert.equal(one.trace.human, true)
+  // Whatever the moment brings, the fixed part is the same, so it stays cached.
+  const next = built({...base, mood: '你此刻的状态：心情很差。', memories: [{text: '对方在找工作', updatedAt: T0, sim: .5}], profile: '对方是设计师', now: T0 + DAY})
+  assert.equal(next.fixed, one.fixed)
+  assert.ok(next.sent.at(-1).content.includes('你记得的关于这个人的事') && !next.sent.at(-1).content.includes('还不熟'))
+  // Told to admit what it is to someone who sincerely asks, and never to promise things in the person's name.
+  assert.ok(one.fixed.includes('认真想确认') && one.fixed.includes('AI 分身') && one.fixed.includes('不替自己做现实里的承诺'))
+  // Someone who may be in danger gets the safety guidance, not a mood or a quota.
+  const crisis = built({...base, observation: {...observation(2), source: 'model'}}).sent.at(-1).content
+  assert.ok(crisis.includes('安全提示') && !crisis.includes('心情平平') && !crisis.includes('这一轮回1条'))
+  const voice = built({...base, channel: 'voice'})
+  assert.ok(voice.instructions.includes('打语音电话') && voice.instructions.includes('心情平平') && !voice.instructions.includes('这是一次语音通话。'))
+})
+
+async function person(script, random = fixedRandom(.5)) {
+  const llm = fakeLLM(script)
+  const store = await createStore(null)
+  const companion = createCompanion({store, llm, character: lin, random, memory: createMemory({store, llm, similarity: createSimilarity(), now: () => T0}), now: () => T0})
+  return {llm, store, companion}
+}
+
+test('companion: as a person, the reply comes as timed messages and the mood is kept', async () => {
+  const feel = (name, strength = 1) => ({...observation(), feel: name, feelIntensity: strength})
+  const script = {observation: feel('被逗乐', 2), reply: '哈哈。\n你这个说法我记下了。'}
+  const {llm, store, companion} = await person(script)
+  assert.deepEqual(await companion.open({}), {opener: '', name: '林舟', human: true, memory: {enabled: true, count: 0}})
+  assert.equal(companion.persona().voice, 'ash')
+  const out = await companion.reply('你这书店是不是只卖你自己爱看的', {mode: 'think'})
+  assert.deepEqual(out.messages.map(m => m.text), ['哈哈', '你这个说法我记下了'])
+  assert.ok(out.messages.every(m => m.delay >= 300))
+  assert.equal(out.answer, '哈哈\n你这个说法我记下了')
+  assert.equal(out.trace.mood.feel, '被逗乐')
+  assert.ok(store.data.mood.valence > today('林舟', T0).valence && store.data.mood.warmth > 0)
+  // The observer was asked how the message lands on the character, and the reply was told the result.
+  const seen = llm.calls.find(call => call.name === 'observation')
+  assert.ok(seen.instructions.includes('林舟') && seen.schema.properties.feel.enum.includes('被冒犯'))
+  const request = llm.calls.findLast(call => call.name === 'reply')
+  assert.ok(request.fixed.startsWith('你就是林舟。') && request.instructions.includes('对方刚才那句话让你觉得：被逗乐（明显）') && request.instructions.includes('这一轮回'))
+  assert.equal(request.search, false)
+  // What was said is remembered as one turn, in the words that were shown.
+  script.observation = feel('被冒犯', 3)
+  script.reply = request => { assert.deepEqual(request.input.at(-2), {role: 'assistant', content: '哈哈\n你这个说法我记下了'}); return '行。' }
+  const cold = await companion.reply('你懂个屁')
+  assert.ok(store.data.mood.warmth < 0 && cold.trace.mood.warmth < out.trace.mood.warmth)
+  // They look something up when asked to, not whenever a question has an answer online.
+  script.observation = feel('无感')
+  script.reply = '查了，明天晴'
+  await companion.reply('帮我查一下明天天气', {search: true})
+  assert.equal(llm.calls.findLast(call => call.name === 'reply').search, true)
+  await companion.reply('明天天气怎么样', {search: true})
+  assert.equal(llm.calls.findLast(call => call.name === 'reply').search, false)
+})
+
+test('companion: as a person, a crisis still gets the safety guidance, without mood or message plan', async () => {
+  const {llm, store, companion} = await person({observation: {...observation(2, '低落', '安慰'), feel: '被冒犯', feelIntensity: 3}, reply: '我在。\n你现在安全吗？'})
+  const before = moodNow(null, '林舟', T0)
+  const out = await companion.reply('我不想活了')
+  assert.equal(out.messages, null)
+  assert.equal(out.answer, '我在。\n你现在安全吗？')
+  assert.ok(out.safety && out.trace.mood.plan === null)
+  const request = llm.calls.findLast(call => call.name === 'reply')
+  assert.ok(request.instructions.includes('安全提示') && !request.instructions.includes('这一轮回') && !request.instructions.includes('你此刻的状态'))
+  // Nothing said in a crisis is held against the person.
+  assert.equal(store.data.mood.warmth, before.warmth)
 })

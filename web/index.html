@@ -12,11 +12,11 @@
 </header>
 <div id="menu" popover>
  <button id="reset">新对话</button>
- <button id="topicLink">找个话题</button>
+ <button id="topicLink" data-classic>找个话题</button>
  <hr>
  <button id="memoryOpen">记忆</button>
- <button id="bookOpen">共读</button>
- <button id="personaOpen">人设</button>
+ <button id="bookOpen" data-classic>共读</button>
+ <button id="personaOpen" data-classic>人设</button>
  <button id="prefs">聊天设置</button>
  <hr>
  <button id="privacy">隐私说明</button>
@@ -34,7 +34,7 @@
    <form id="composer"><input id="message" aria-label="输入消息" placeholder="说点什么" maxlength="1200" autocomplete="off"><button id="send" aria-label="发送" disabled><i data-icon="send"></i></button></form>
    <button id="mute" hidden></button>
    <button id="call"></button>
-   <button id="topic">换个话题</button>
+   <button id="topic" data-classic>换个话题</button>
   </div>
  </div>
  <div id="notice" role="status"></div>
@@ -43,14 +43,14 @@
 <dialog id="settings"><form id="config">
  <h2>聊天设置</h2>
  <label>怎么称呼你<input id="name" placeholder="昵称（可选）" maxlength="20" autocomplete="off"></label>
- <label>聊天方式<select id="modeSelect"><option value="casual">随便聊聊</option><option value="listen">听我说</option><option value="think">理清思路</option></select></label>
+ <label data-classic>聊天方式<select id="modeSelect"><option value="casual">随便聊聊</option><option value="listen">听我说</option><option value="think">理清思路</option></select></label>
  <label>语音无互动后自动断开<select id="idle"><option value="30">30 秒</option><option value="60">1 分钟</option><option value="90">90 秒</option><option value="120">2 分钟</option><option value="180">3 分钟</option><option value="300">5 分钟</option></select></label>
- <label class="check"><input type="checkbox" id="proactive">安静一会儿后，听屿主动接话</label>
+ <label class="check" data-classic><input type="checkbox" id="proactive">安静一会儿后，听屿主动接话</label>
  <label class="check"><input type="checkbox" id="search">需要时联网查询最新信息</label>
- <p>“听我说”模式会留出安静的时间。语音通话最长 20 分钟，切到后台时自动断开。</p>
+ <p><span data-classic>“听我说”模式会留出安静的时间。</span>语音通话最长 20 分钟，切到后台时自动断开。</p>
  <div class="row"><button type="button" class="cancel">取消</button><button class="primary">保存设置</button></div>
 </form></dialog>
-<dialog id="info"><h2>隐私说明</h2><p>语音聊天会将麦克风音频、昵称和聊天偏好发送给 Azure OpenAI。文字聊天会发送昵称、偏好和这次对话的内容，可能包含语音转写。开启记忆时，相关的记忆也会随对话一起发送。开启联网查询时，模型拟定的搜索词会发给搜索服务。共读一本书时，书的章节概括和相关的原文片段也会随对话一起发送。</p><p>应用不保存录音和聊天原文。开启记忆后，听屿会把从对话中整理出的要点、每次聊天的一句话概括和想问起的事保存在这台电脑上，你可以在“记忆”里查看、逐条删除、全部清除或关闭。浏览器仅保留昵称与偏好。云端处理遵循所用 Azure 服务的数据政策，请勿输入敏感信息。</p><button class="cancel primary">知道了</button></dialog>
+<dialog id="info"><h2>隐私说明</h2><p>语音聊天会将麦克风音频、昵称和聊天偏好发送给 Azure OpenAI。文字聊天会发送昵称、偏好和这次对话的内容，可能包含语音转写。开启记忆时，相关的记忆也会随对话一起发送。开启联网查询时，模型拟定的搜索词会发给搜索服务。共读一本书时，书的章节概括和相关的原文片段也会随对话一起发送。</p><p>应用不保存录音和聊天原文。开启记忆后，听屿会把从对话中整理出的要点、每次聊天的一句话概括和想问起的事保存在运行听屿的电脑上，你可以在“记忆”里查看、逐条删除、全部清除或关闭。浏览器仅保留昵称与偏好。云端处理遵循所用 Azure 服务的数据政策，请勿输入敏感信息。</p><button class="cancel primary">知道了</button></dialog>
 <dialog id="consent"><h2>开启语音聊天</h2><p>麦克风音频、昵称和聊天偏好将发送至 Azure OpenAI。应用不保存录音。你可以随时静音或结束，切到后台会自动断开。</p><p>接通时，听屿会带上这次对话里之前的文字和相关的记忆。通话中的转写会和文字聊天一样用于整理记忆。</p><div class="row"><button class="cancel">取消</button><button id="connect" class="primary">允许并连接</button></div></dialog>
 <dialog id="confirm"><h2>开始新对话？</h2><p>将断开当前连接并清空本页对话，昵称与偏好不变。</p><div class="row"><button class="cancel">取消</button><button id="clear" class="primary">新对话</button></div></dialog>
 <dialog id="memory">
