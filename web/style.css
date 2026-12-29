@@ -66,9 +66,23 @@ body.started main{gap:clamp(10px,2vh,24px)}
 .started #intro{display:none}
 .started #modes button{height:37px}
 .started #call,.started #topic{height:45px;font-size:15px}
+#memory,#xray{width:min(560px,94vw);max-height:86dvh;overflow:auto}
+#memory .row{justify-content:space-between}
+dialog h3{font-size:15px;margin:20px 0 6px;color:#456466}
+dialog ul{list-style:none;margin:0;padding:0}
+dialog li{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;padding:9px 0;border-top:1px solid #dae5e4;font-size:15px}
+dialog li button{flex:none;width:28px;height:28px;border-radius:50%;background:#e6efee;font-size:18px;line-height:1}
+#wipe{color:#a34939}
+dl{margin:0 0 18px;display:grid;grid-template-columns:auto 1fr;gap:8px 16px;font-size:15px}
+dt{color:#456466;white-space:nowrap}
+dd{margin:0;white-space:pre-wrap}
+#log .safety{align-self:stretch;background:#fff6ec;border:1px solid #efc9a0;border-radius:18px;padding:14px 18px;text-align:left}
+.safety strong{display:block;margin-bottom:6px}
+.safety p{font-size:15px;color:inherit;margin:4px 0}
+.safety .note{font-size:13px;color:#7a5a3a}
 @media(max-width:620px){
- small,#reset span{display:none}
- #reset{width:44px;padding:0}
+ small,#reset span,#memoryOpen span{display:none}
+ #reset,#memoryOpen{width:44px;padding:0}
  #brand{font-size:21px}
  header{padding:18px 18px 0}
  main{gap:4vh;padding:28px 10px}

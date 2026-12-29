@@ -8,7 +8,7 @@
 <canvas aria-hidden="true"></canvas>
 <header>
  <div id="brand"><span class="mark" data-icon="wave"></span>听屿 <small>AI 聊天伴侣</small></div>
- <div class="row"><button id="reset" title="新对话" aria-label="新对话"><i data-icon="plus"></i><span>新对话</span></button><button id="prefs" aria-label="聊天设置" title="聊天设置"><i data-icon="settings"></i></button></div>
+ <div class="row"><button id="reset" title="新对话" aria-label="新对话"><i data-icon="plus"></i><span>新对话</span></button><button id="memoryOpen" title="听屿记得的事" aria-label="听屿记得的事"><i data-icon="bookmark"></i><span>记忆</span></button><button id="prefs" aria-label="聊天设置" title="聊天设置"><i data-icon="settings"></i></button></div>
 </header>
 <main>
  <div id="orb" aria-hidden="true"><div id="bars"></div></div>
@@ -33,7 +33,7 @@
  </div>
  <div id="notice" role="status"></div>
 </main>
-<footer>听屿是 AI，回复可能有误 <b>·</b> <button id="privacy">隐私说明</button></footer>
+<footer>听屿是 AI，回复可能有误 <b>·</b> <button id="privacy">隐私说明</button> <b>·</b> <button id="xrayOpen">上下文透视</button></footer>
 <dialog id="settings"><form id="config">
  <h2>聊天设置</h2>
  <label>怎么称呼你<input id="name" placeholder="昵称（可选）" maxlength="20" autocomplete="off"></label>
@@ -42,8 +42,16 @@
  <p>“听我说”模式会留出安静的时间。语音通话最长 20 分钟，切到后台时自动断开。</p>
  <div class="row"><button type="button" class="cancel">取消</button><button class="primary">保存设置</button></div>
 </form></dialog>
-<dialog id="info"><h2>隐私说明</h2><p>语音聊天会将麦克风音频、昵称和聊天偏好发送给 Azure OpenAI。文字聊天会发送昵称、偏好和本页最近 20 条消息，可能包含语音转写。</p><p>应用不保存录音或聊天记录。刷新页面或开始新对话会清空本页内容。浏览器仅保留昵称与偏好。云端处理遵循所用 Azure 服务的数据政策，请勿输入敏感信息。</p><button class="cancel primary">知道了</button></dialog>
-<dialog id="consent"><h2>开启语音聊天</h2><p>麦克风音频、昵称和聊天偏好将发送至 Azure OpenAI。应用不保存录音。你可以随时静音或结束，切到后台会自动断开。</p><p>每次接通都是一段新语音对话，之前的文字不会自动读给听屿。</p><div class="row"><button class="cancel">取消</button><button id="connect" class="primary">允许并连接</button></div></dialog>
+<dialog id="info"><h2>隐私说明</h2><p>语音聊天会将麦克风音频、昵称和聊天偏好发送给 Azure OpenAI。文字聊天会发送昵称、偏好和这次对话的内容，可能包含语音转写。开启记忆时，相关的记忆也会随对话一起发送。</p><p>应用不保存录音和聊天原文。开启记忆后，听屿会把从对话中整理出的要点、每次聊天的一句话概括和想问起的事保存在这台电脑上，你可以在“记忆”里查看、逐条删除、全部清除或关闭。浏览器仅保留昵称与偏好。云端处理遵循所用 Azure 服务的数据政策，请勿输入敏感信息。</p><button class="cancel primary">知道了</button></dialog>
+<dialog id="consent"><h2>开启语音聊天</h2><p>麦克风音频、昵称和聊天偏好将发送至 Azure OpenAI。应用不保存录音。你可以随时静音或结束，切到后台会自动断开。</p><p>接通时，听屿会带上这次对话里之前的文字和相关的记忆。通话中的转写会和文字聊天一样用于整理记忆。</p><div class="row"><button class="cancel">取消</button><button id="connect" class="primary">允许并连接</button></div></dialog>
 <dialog id="confirm"><h2>开始新对话？</h2><p>将断开当前连接并清空本页对话，昵称与偏好不变。</p><div class="row"><button class="cancel">取消</button><button id="clear" class="primary">新对话</button></div></dialog>
+<dialog id="memory">
+ <h2>听屿记得的事</h2>
+ <label class="check"><input type="checkbox" id="memoryOn">让听屿记住聊过的要点</label>
+ <p id="memoryHint"></p>
+ <div id="memoryBody"></div>
+ <div class="row"><button type="button" id="wipe">全部清除</button><button type="button" class="cancel primary">关闭</button></div>
+</dialog>
+<dialog id="xray"><h2>上下文透视</h2><p>上一轮文字回复时，听屿实际拿到了哪些信息。</p><div id="xrayBody"></div><div class="row"><button class="cancel primary">关闭</button></div></dialog>
 <script type="module" src="/app.js"></script>
 </html>

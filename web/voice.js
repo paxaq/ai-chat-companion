@@ -49,7 +49,7 @@ export async function connect(onEvent,closed){
    if(typeof e.data==='string'){
     const m=JSON.parse(e.data)
     if(m.type==='session.started'){ready=true;clearTimeout(timer)}
-    onEvent(m.type,m.delta)
+    onEvent(m.type,m.delta,m)
    }else{
     const pcm=new Int16Array(e.data)
     if(!pcm.length)return

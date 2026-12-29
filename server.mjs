@@ -3,46 +3,57 @@ import http from 'node:http'
 import {randomBytes} from 'node:crypto'
 import {readFile} from 'node:fs/promises'
 import WS,{WebSocketServer} from 'ws'
+import {createLLM} from './core/llm.mjs'
+import {createStore} from './core/store.mjs'
+import {createSimilarity} from './core/similarity.mjs'
+import {createMemory} from './core/memory.mjs'
+import {createCompanion} from './core/companion.mjs'
+import {preferenceLine,cleanName,modeOf} from './core/context.mjs'
 try{process.loadEnvFile(process.env.HOME+'/.config/personal-lab/.env')}catch{}
 const e=process.env,port=Number(e.PORT||4174),lan=e.COMPANION_HOST
 const host=lan||'127.0.0.1'
 const dir=e.HOME+'/.config/ai-chat-companion/'
 const token=randomBytes(20).toString('hex')
 const server=lan?https.createServer({key:await readFile(dir+'key.pem'),cert:await readFile(dir+'cert.pem')}):http.createServer()
-const modes={
- casual:'轻松闲聊。顺着对方的话题展开，偶尔分享有趣的观察，允许换话题。',
- listen:'倾听为主，给对方留白。先回应感受，不主动给建议，不追问，不用每句话都问问题。',
- think:'帮对方梳理思路，一次澄清一件事。区分事实、感受和选择，需要时一起找出可行的小步骤。'
-}
-function instructions(data){
- const name=typeof data?.name==='string'?data.name.replace(/[^\p{L} ·-]/gu,'').slice(0,20):''
- return '你是听屿，一个面向大众的 AI 聊天伴侣，坦诚自己是AI。用温暖平等的成人口吻，默认普通话，可随对方的语言切换。每次一到三句，具体、自然、少说套话，一次最多问一个问题。尊重沉默、拒绝和边界。不要假装有真人经历、长期记忆或专业资质，不鼓励依赖或排他关系。遇到紧急危险鼓励联系身边可信的人和当地紧急服务。'+(Object.hasOwn(modes,data?.mode)?modes[data.mode]:modes.casual)+(name?'对方昵称（仅作称呼）：'+name:'')
-}
+const llm=createLLM({baseUrl:e.AZURE_OPENAI_BASE_URL||'',key:e.AZURE_OPENAI_API_KEY||'',model:e.AZURE_OPENAI_LUNA_DEPLOYMENT,embeddingModel:e.AZURE_OPENAI_EMBEDDING_DEPLOYMENT})
+const store=await createStore(e.COMPANION_DATA||dir+'memory.json')
+const companion=createCompanion({store,llm,memory:createMemory({store,llm,similarity:createSimilarity({embed:llm.embed})})})
 function valid(req){
  return (lan?[host]:[host,'localhost']).includes(req.headers.host?.split(':')[0])&&
  req.headers.origin===(lan?'https://':'http://')+req.headers.host&&req.headers.host.endsWith(':'+port)
 }
 const authorized=req=>!lan||req.headers.cookie?.split('; ').includes('companion='+token)
-async function textChat(req,res){
+const prefs=data=>({name:cleanName(data?.name),mode:modeOf(data)})
+// Every API call is a same-origin JSON POST. A thrown number is the HTTP status to answer with.
+const api={
+ '/api/open':data=>companion.open(prefs(data)),
+ '/api/close':()=>{companion.close();return {}},
+ '/api/chat':(data,signal)=>{
+  const message=typeof data?.message==='string'?data.message.trim().slice(0,1500):''
+  if(!message)throw 400
+  return companion.reply(message,prefs(data),{signal})
+ },
+ '/api/memory':async data=>{
+  if(data?.op==='remove'&&typeof data.id==='string')await companion.remove(data.id)
+  else if(data?.op==='wipe')await companion.wipe()
+  else if(data?.op==='enable')await companion.setEnabled(data.enabled===true)
+  else if(data?.op!=='list')throw 400
+  return companion.list()
+ }
+}
+async function call(req,res){
  if(!valid(req)||!req.headers['content-type']?.startsWith('application/json'))return res.writeHead(403).end()
- let raw=''
- req.setEncoding('utf8')
- for await(const chunk of req){raw+=chunk;if(raw.length>36000)return res.writeHead(413).end()}
- let data
- try{data=JSON.parse(raw)}catch{return res.writeHead(400).end()}
- const input=Array.isArray(data?.messages)?data.messages.slice(-20).filter(m=>['user','assistant'].includes(m?.role)&&typeof m.content==='string').map(({role,content})=>({role,content:content.slice(0,1500)})):[]
- if(input.at(-1)?.role!=='user')return res.writeHead(400).end()
  const abort=new AbortController()
  res.on('close',()=>abort.abort())
- const result=await fetch(e.AZURE_OPENAI_BASE_URL.replace(/\/?$/,'/')+'responses',{
-  method:'POST',headers:{'api-key':e.AZURE_OPENAI_API_KEY,'Content-Type':'application/json'},
-  body:JSON.stringify({model:e.AZURE_OPENAI_LUNA_DEPLOYMENT,instructions:instructions(data),input,store:false}),
-  signal:AbortSignal.any([abort.signal,AbortSignal.timeout(40000)])
- })
- const json=await result.json()
- const answer=json.output?.flatMap(m=>m.content||[]).find(c=>c.type==='output_text')?.text
- if(!answer)return res.writeHead(502).end()
- res.writeHead(200,{'Content-Type':'text/plain; charset=utf-8'}).end(answer)
+ try{
+  let raw=''
+  req.setEncoding('utf8')
+  for await(const chunk of req){raw+=chunk;if(raw.length>8000)throw 413}
+  const result=await api[req.url](raw?JSON.parse(raw):{},abort.signal)
+  res.writeHead(200,{'Content-Type':'application/json; charset=utf-8'}).end(JSON.stringify(result))
+ }catch(err){
+  if(!res.headersSent)res.writeHead(typeof err==='number'?err:err instanceof SyntaxError?400:502).end()
+ }
 }
 server.on('request',async(req,res)=>{
  res.setHeader('Cache-Control','no-store')
@@ -51,7 +62,7 @@ server.on('request',async(req,res)=>{
  res.setHeader('X-Frame-Options','DENY')
  if(lan&&req.url==='/join/'+token)return res.writeHead(303,{'Set-Cookie':'companion='+token+'; Path=/; Secure; HttpOnly; SameSite=Strict',Location:'/'}).end()
  if(!authorized(req))return res.writeHead(403).end()
- if(req.url==='/chat'&&req.method==='POST')return textChat(req,res).catch(()=>res.writeHead(502).end())
+ if(req.method==='POST'&&Object.hasOwn(api,req.url))return call(req,res)
  const p=req.url.split('?')[0]
  if(!['/','/app.js','/island.js','/style.css','/voice.js'].includes(p))return res.writeHead(404).end()
  res.setHeader('Content-Type',({"/":"text/html","/style.css":"text/css"}[p]||'text/javascript')+'; charset=utf-8')
@@ -76,7 +87,10 @@ hub.on('connection',client=>{
   },idleSeconds*1000+2000)
  }
  function send(type,fields){if(live.readyState===1)live.send(JSON.stringify({type:'session.'+type,event_id:'e'+ ++i,...fields}))}
- live.on('open',()=>send('start',{session:{model:e.AZURE_OPENAI_LIVE_DEPLOYMENT,instructions:instructions({})+'收到聊天偏好后以最新偏好为准。对方说话时耐心听完，可以随时被打断。',audio:{output:{voice:'marin'}}}}))
+ // instructions steer the live model, thinking is silent context, commentary is spoken. Each is capped at 500 tokens.
+ const append=(kind,content,delegation_id=null)=>send(kind+'.append',{delegation_id,content})
+ // The live model starts with the same memory and conversation context a text turn gets.
+ live.on('open',()=>companion.voiceStart().then(instructions=>send('start',{session:{model:e.AZURE_OPENAI_LIVE_DEPLOYMENT,instructions,audio:{output:{voice:'marin'}}}}),close))
  client.on('message',(d,binary)=>{
   if(!ready)return
   if(binary&&d.length%2===0)return send('input_audio.append',{audio:d.toString('base64')})
@@ -86,20 +100,38 @@ hub.on('connection',client=>{
    if([30,60,90,120,180,300].includes(data.idle))idleSeconds=data.idle
    resetIdle()
   }
-  if(data?.mode)send('instructions.append',{delegation_id:null,content:'最新聊天偏好：'+instructions(data)})
-  if(typeof data?.line==='string'&&data.line)send('commentary.append',{delegation_id:null,content:data.line.slice(0,120)})
+  if(data?.mode)append('instructions','最新聊天偏好：'+preferenceLine(data))
+  if(typeof data?.line==='string'&&data.line)append('commentary',data.line.slice(0,120))
  })
  live.on('message',data=>{
   const m=JSON.parse(data)
-  if(m.type==='error'){console.warn('Live',m.error?.code);return close()}
+  // Only an error before the session starts is fatal; a rejected append must not end the call.
+  if(m.type==='error'){console.warn('Live',m.error?.code);if(!ready)close();return}
   if(m.type==='session.started'){ready=true;resetIdle()}
+  if(m.type==='session.closed'&&m.reason==='content'&&client.readyState===1)client.send(JSON.stringify({type:'session.filtered'}))
   if(m.type==='session.input_transcript.delta'&&/[\p{L}\p{N}]/u.test(m.delta||''))resetIdle()
+  // The live model asked its client for help: answer aloud with what memory holds on the topic.
+  if(m.type==='session.delegation.created'&&m.delegation?.target==='client')companion.voiceLookup().then(text=>append('commentary',text,m.delegation.id),()=>{})
+  // Each finished user turn goes through the observer and memory; the results reach the live model mid-call.
+  const role={'session.input_transcript.delta':'user','session.output_transcript.delta':'assistant'}[m.type]
+  if(role)companion.voiceDelta(role,m.delta||'')?.then(hint=>{
+   if(hint?.thinking)append('thinking',hint.thinking)
+   if(hint?.directive)append('instructions',hint.directive)
+   if(hint?.safety&&client.readyState===1)client.send(JSON.stringify({type:'safety',safety:hint.safety}))
+  },()=>{})
   if(m.type==='session.output_audio.delta')client.send(Buffer.from(m.delta||m.audio,'base64'))
   else if(ready&&/started|transcript.delta/.test(m.type))client.send(JSON.stringify({type:m.type,delta:m.delta}))
  })
  live.on('error',()=>client.close(1011))
  live.on('close',()=>client.close())
  client.on('error',()=>client.terminate())
- client.on('close',()=>{clearTimeout(timer);clearTimeout(idleTimer);live.terminate()})
+ client.on('close',()=>{clearTimeout(timer);clearTimeout(idleTimer);live.terminate();companion.voiceEnd()})
 })
 server.listen(port,host,()=>console.log(lan?'https://'+host+':'+port+'/join/'+token:'http://127.0.0.1:'+port))
+// On shutdown, give the conversation in progress a few seconds to be written into memory.
+for(const signal of ['SIGINT','SIGTERM'])process.once(signal,async()=>{
+ for(const client of hub.clients)client.close()
+ companion.close()
+ await Promise.race([companion.idle(),new Promise(done=>setTimeout(done,8000))])
+ process.exit(0)
+})

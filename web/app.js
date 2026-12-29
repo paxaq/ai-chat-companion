@@ -12,7 +12,8 @@ const icons={
  mute:'M3 3l18 18M9 5a3 3 0 0 1 6 0v6M5 11a7 7 0 0 0 12 6M12 18v4M9 22h6',
  shuffle:'M3 6h3c5 0 7 12 12 12h3m-3-3 3 3-3 3M3 18h3q2 0 4-3m4-6q2-3 4-3h3m-3-3 3 3-3 3',
  send:'M12 20V4M5 11l7-7 7 7',
- end:'M6 6h12v12H6Z'
+ end:'M6 6h12v12H6Z',
+ bookmark:'M6 3h12v18l-6-4-6 4Z'
 }
 const icon=name=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+icons[name]+'"/></svg>'
 document.querySelectorAll('[data-icon]').forEach(el=>el.innerHTML=icon(el.dataset.icon))
@@ -32,6 +33,19 @@ function topic(){
  return previous
 }
 let messages=[],voice,phase='off',generation=0,request,muted=false,parts={}
+// opener: something the server suggests asking about. lastTrace: what the last text turn was built from.
+let opener='',lastTrace=null,opening=0,armed=false
+async function post(path,data,signal){
+ const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal})
+ if(!r.ok)throw Error()
+ return r.json()
+}
+function el(tag,text,name){
+ const node=document.createElement(tag)
+ if(text)node.textContent=text
+ if(name)node.className=name
+ return node
+}
 let idleTimer,topicTimer,clock,animation,startedAt,noticeTimer,nudged=false,paused=false
 const log=$('#log'),message=$('#message')
 function notice(text){
@@ -60,7 +74,7 @@ function add(role,content,fragment=false){
  log.scrollTop=log.scrollHeight
 }
 function update(){
- $('#hello').textContent=hints[prefs.mode]
+ $('#hello').textContent=opener||hints[prefs.mode]
  document.querySelectorAll('[data-mode]').forEach(el=>el.setAttribute('aria-pressed',el.dataset.mode===prefs.mode))
  $('#call').innerHTML=phase==='off'?icon('mic')+'开始语音聊天':icon('end')+(phase==='pending'?'取消连接':'结束对话')
  $('#call').classList.toggle('live',phase!=='off')
@@ -112,12 +126,35 @@ function stop(reason){
  update()
  if(reason)notice(reason)
 }
-function event(type,delta){
+// A page load or a new conversation: the server closes the previous one and may suggest an opener.
+async function begin(){
+ const current=++opening
+ opener=''
+ try{
+  const r=await post('/api/open',prefs)
+  if(current===opening&&!messages.length&&phase==='off'){opener=r.opener||'';update()}
+ }catch{}
+}
+// Help information shown once per conversation when the server sees signs of crisis.
+function safety(info){
+ if(!info||log.querySelector('.safety'))return
+ const card=el('aside','','safety')
+ card.setAttribute('role','note')
+ card.append(el('strong',info.title),...info.lines.map(line=>el('p',line)),el('p',info.note,'note'))
+ log.append(card)
+ document.body.classList.add('started')
+ log.hidden=false
+ log.scrollTop=log.scrollHeight
+}
+function event(type,delta,m){
  if(type==='session.started'){
   phase='live';startedAt=Date.now();clock=setInterval(tick,1000);update();activity()
-  send({...prefs,line:(prefs.name?prefs.name+'，':'')+'你好，我是听屿。'+(prefs.proactive?topic():hints[prefs.mode])})
+  send({...prefs,line:opener||(prefs.name?prefs.name+'，':'')+'你好，我是听屿。'+(prefs.proactive?topic():hints[prefs.mode])})
+  opener=''
   schedule()
  }else if(type==='session.idle')stop('无互动，语音已断开。')
+ else if(type==='safety')safety(m.safety)
+ else if(type==='session.filtered')stop('这段对话触发了平台的内容限制，语音已断开。')
  else if(type==='talk')animate()
  else if(type.includes('transcript')&&delta){
   const user=type.includes('input')
@@ -153,14 +190,15 @@ $('#composer').onsubmit=async ev=>{
  ev.preventDefault()
  const content=message.value.trim()
  if(request||!content||phase!=='off')return
- add('user',content);message.value=''
+ add('user',content);message.value='';opener=''
  const task=request=new AbortController()
  update()
  try{
-  const r=await fetch('/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...prefs,messages:messages.slice(-20).map(m=>({...m,content:m.content.slice(-1500)}))}),signal:task.signal})
-  if(!r.ok)throw Error()
-  const answer=await r.text()
-  if(task===request)add('assistant',answer)
+  const r=await post('/api/chat',{...prefs,message:content},task.signal)
+  if(task===request){
+   add('assistant',r.answer);safety(r.safety);lastTrace=r.trace
+   if(r.suggestBreak)notice('已经聊了一个小时了，要不要起来活动一下？')
+  }
  }catch{
   if(task===request){
    messages.pop();log.lastChild.remove()
@@ -192,10 +230,71 @@ $('#clear').onclick=()=>{
  $('#confirm').close();request?.abort();request=null
  messages=[];log.replaceChildren();log.hidden=true;message.value=''
  document.body.classList.remove('started')
- stop();notice('已开始新对话。')
+ stop();notice('已开始新对话。');begin()
 }
 document.addEventListener('pointerdown',activity)
 document.addEventListener('keydown',activity)
-window.onpagehide=()=>stop()
+window.onpagehide=()=>{stop();navigator.sendBeacon('/api/close',new Blob(['{}'],{type:'application/json'}))}
+const kinds={fact:'事实',preference:'偏好',event:'事件',feeling:'心情'}
+function when(time){
+ const days=Math.floor((Date.now()-time)/864e5)
+ return days<1?'今天':days<2?'昨天':days<14?days+'天前':Math.floor(days/7)+'周前'
+}
+function showMemory(m){
+ const body=$('#memoryBody'),empty=!m.profile&&!m.memories.length&&!m.followups.length&&!m.episodes.length
+ $('#memoryOn').checked=m.enabled
+ $('#memoryHint').textContent=!m.enabled?'记忆已关闭。听屿不会用到下面的内容，也不会记下新的。':empty?'还没有记下什么。聊上几句之后，听屿整理出的要点会出现在这里。':'这些内容保存在这台电脑上，聊天时相关的部分会发给模型。'
+ $('#wipe').hidden=empty
+ body.replaceChildren()
+ if(m.profile)body.append(el('h3','听屿眼中的你'),el('p',m.profile))
+ const section=(title,items,label)=>{
+  if(!items.length)return
+  const list=el('ul')
+  for(const item of items){
+   const row=el('li'),remove=el('button','×')
+   remove.title='删除'
+   remove.setAttribute('aria-label','删除：'+label(item))
+   remove.onclick=()=>memoryOp({op:'remove',id:item.id})
+   row.append(el('span',label(item)),remove)
+   list.append(row)
+  }
+  body.append(el('h3',title),list)
+ }
+ section('记下的要点',m.memories,i=>kinds[i.kind]+' · '+i.text+'（'+when(i.updatedAt)+'）')
+ section('之后想问起的事',m.followups,i=>i.text)
+ section('聊过的',m.episodes,i=>i.summary+'（'+when(i.endedAt)+'）')
+}
+async function memoryOp(data){
+ try{showMemory(await post('/api/memory',data))}catch{$('#memoryHint').textContent='暂时无法读取记忆，请稍后再试。'}
+}
+function disarm(){armed=false;$('#wipe').textContent='全部清除'}
+$('#memoryOpen').onclick=()=>{disarm();$('#memoryBody').replaceChildren();$('#memory').showModal();memoryOp({op:'list'})}
+$('#memoryOn').onchange=ev=>memoryOp({op:'enable',enabled:ev.target.checked})
+// Clearing everything takes two clicks.
+$('#wipe').onclick=()=>{
+ if(!armed){armed=true;$('#wipe').textContent='确认清除全部记忆';return}
+ disarm();memoryOp({op:'wipe'})
+}
+$('#xrayOpen').onclick=()=>{
+ const body=$('#xrayBody'),t=lastTrace
+ body.replaceChildren()
+ if(!t)body.append(el('p','发一条文字消息后，这里会显示那一轮的上下文。'))
+ else{
+  const o=t.observation,list=el('dl')
+  for(const [name,value] of [
+   ['聊天方式',{casual:'随便聊聊',listen:'听我说',think:'理清思路'}[t.mode]],
+   ['观察到的状态',o?o.tone+' · 需要'+o.need+' · 风险 '+o.risk+(o.source==='model'?'':'（未取得模型判断）'):'无'],
+   ['取回的记忆',t.memories.length?t.memories.map(m=>m.text+'（相关度 '+m.sim+'）').join('\n'):t.memoryEnabled?'没有相关的记忆':'记忆已关闭'],
+   ['还带上了',[t.profile&&'画像',t.episode&&'上次聊天的概括',t.summary&&'这次对话较早部分的摘要'].filter(Boolean).join('、')||'无'],
+   ['对话原文',t.recentTurns+' 条'],
+   ['提示词长度',t.instructionChars+' 字'],
+   ['耗时','观察与检索 '+t.ms.prepare+' 毫秒，回复 '+t.ms.reply+' 毫秒'],
+   ...(t.blocked?[['平台过滤','这一轮的回复被平台的内容过滤拦截，显示的是预设文案']]:[])
+  ])list.append(el('dt',name),el('dd',value))
+  body.append(list)
+ }
+ $('#xray').showModal()
+}
 document.onvisibilitychange=()=>{if(document.hidden&&phase!=='off')stop('页面切至后台，语音已断开。')}
 update()
+begin()
