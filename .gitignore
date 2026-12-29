@@ -1,0 +1,9 @@
+node_modules/
+.env*
+.playwright-cli/
+output/
+.DS_Store
+*.pem
+*.key
+*.p12
+*.pfx

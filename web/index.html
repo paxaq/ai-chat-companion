@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>听屿 · AI 聊天伴侣</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+<canvas aria-hidden="true"></canvas>
+<header>
+ <div id="brand"><span class="mark" data-icon="wave"></span>听屿 <small>AI 聊天伴侣</small></div>
+ <div class="row"><button id="reset" title="新对话" aria-label="新对话"><i data-icon="plus"></i><span>新对话</span></button><button id="prefs" aria-label="聊天设置" title="聊天设置"><i data-icon="settings"></i></button></div>
+</header>
+<main>
+ <div id="orb" aria-hidden="true"><div id="bars"></div></div>
+ <section id="intro">
+  <h1>今天，想聊点什么？</h1>
+  <p id="hello">聊聊生活里的小事，或是心里放不下的事。</p>
+ </section>
+ <section id="log" hidden aria-label="本次对话" role="log"></section>
+ <div id="modes" aria-label="聊天方式">
+  <button data-mode="casual"><i data-icon="chat"></i>随便聊聊</button>
+  <button data-mode="listen"><i data-icon="heart"></i>听我说</button>
+  <button data-mode="think"><i data-icon="bulb"></i>理清思路</button>
+ </div>
+ <div class="controls">
+  <div id="voiceState" hidden></div>
+  <div class="row">
+   <button id="mute" hidden></button>
+   <button id="call"><i data-icon="mic"></i>开始语音聊天</button>
+   <button id="topic"><i data-icon="shuffle"></i>找个话题</button>
+  </div>
+  <form id="composer"><input id="message" aria-label="输入消息" placeholder="也可以打字聊聊…" maxlength="1200" autocomplete="off"><button id="send" aria-label="发送" disabled><i data-icon="send"></i></button></form>
+ </div>
+ <div id="notice" role="status"></div>
+</main>
+<footer>听屿是 AI，回复可能有误 <b>·</b> <button id="privacy">隐私说明</button></footer>
+<dialog id="settings"><form id="config">
+ <h2>聊天设置</h2>
+ <label>怎么称呼你<input id="name" placeholder="昵称（可选）" maxlength="20" autocomplete="off"></label>
+ <label>语音无互动后自动断开<select id="idle"><option value="30">30 秒</option><option value="60">1 分钟</option><option value="90">90 秒</option><option value="120">2 分钟</option><option value="180">3 分钟</option><option value="300">5 分钟</option></select></label>
+ <label class="check"><input type="checkbox" id="proactive">安静一会儿后，听屿主动接话</label>
+ <p>“听我说”模式会留出安静的时间。语音通话最长 20 分钟，切到后台时自动断开。</p>
+ <div class="row"><button type="button" class="cancel">取消</button><button class="primary">保存设置</button></div>
+</form></dialog>
+<dialog id="info"><h2>隐私说明</h2><p>语音聊天会将麦克风音频、昵称和聊天偏好发送给 Azure OpenAI。文字聊天会发送昵称、偏好和本页最近 20 条消息，可能包含语音转写。</p><p>应用不保存录音或聊天记录。刷新页面或开始新对话会清空本页内容。浏览器仅保留昵称与偏好。云端处理遵循所用 Azure 服务的数据政策，请勿输入敏感信息。</p><button class="cancel primary">知道了</button></dialog>
+<dialog id="consent"><h2>开启语音聊天</h2><p>麦克风音频、昵称和聊天偏好将发送至 Azure OpenAI。应用不保存录音。你可以随时静音或结束，切到后台会自动断开。</p><p>每次接通都是一段新语音对话，之前的文字不会自动读给听屿。</p><div class="row"><button class="cancel">取消</button><button id="connect" class="primary">允许并连接</button></div></dialog>
+<dialog id="confirm"><h2>开始新对话？</h2><p>将断开当前连接并清空本页对话，昵称与偏好不变。</p><div class="row"><button class="cancel">取消</button><button id="clear" class="primary">新对话</button></div></dialog>
+<script type="module" src="/app.js"></script>
+</html>

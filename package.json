@@ -1,0 +1,17 @@
+{
+  "name": "ai-chat-companion",
+  "version": "1.0.0",
+  "description": "听屿 · AI 聊天伴侣",
+  "main": "server.mjs",
+  "scripts": {
+    "start": "node server.mjs",
+    "lan": "COMPANION_HOST=$(ipconfig getifaddr en0) PORT=4444 node server.mjs"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "ws": "^8.23.4"
+  },
+  "private": true
+}
