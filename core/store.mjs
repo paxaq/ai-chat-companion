@@ -4,7 +4,7 @@ import {readFile, writeFile, rename, mkdir} from 'node:fs/promises'
 import {dirname} from 'node:path'
 import {randomUUID} from 'node:crypto'
 
-const empty = () => ({version: 1, enabled: true, profile: '', reflectedAt: 0, memories: [], followups: [], episodes: []})
+const empty = () => ({version: 1, enabled: true, persona: null, reading: null, profile: '', reflectedAt: 0, memories: [], followups: [], episodes: []})
 
 export async function createStore(file) {
   let data = empty()
@@ -33,9 +33,9 @@ export async function createStore(file) {
     get data() { return data },
     save,
     id: () => randomUUID().slice(0, 8),
-    // Forget everything the companion learned; the on/off switch survives.
+    // Forget everything the companion learned about the user. The switch, the persona and the book being read are settings, and survive.
     wipe() {
-      data = {...empty(), enabled: data.enabled}
+      data = {...empty(), enabled: data.enabled, persona: data.persona, reading: data.reading}
       return save()
     }
   }

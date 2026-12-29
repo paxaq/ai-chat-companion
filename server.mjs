@@ -9,6 +9,8 @@ import {createSimilarity} from './core/similarity.mjs'
 import {createMemory} from './core/memory.mjs'
 import {createCompanion} from './core/companion.mjs'
 import {preferenceLine,cleanName,modeOf} from './core/context.mjs'
+import {personaOptions} from './core/persona.mjs'
+import {createLibrary} from './core/book.mjs'
 try{process.loadEnvFile(process.env.HOME+'/.config/personal-lab/.env')}catch{}
 const e=process.env,port=Number(e.PORT||4174),lan=e.COMPANION_HOST
 const host=lan||'127.0.0.1'
@@ -17,13 +19,14 @@ const token=randomBytes(20).toString('hex')
 const server=lan?https.createServer({key:await readFile(dir+'key.pem'),cert:await readFile(dir+'cert.pem')}):http.createServer()
 const llm=createLLM({baseUrl:e.AZURE_OPENAI_BASE_URL||'',key:e.AZURE_OPENAI_API_KEY||'',model:e.AZURE_OPENAI_LUNA_DEPLOYMENT,embeddingModel:e.AZURE_OPENAI_EMBEDDING_DEPLOYMENT})
 const store=await createStore(e.COMPANION_DATA||dir+'memory.json')
-const companion=createCompanion({store,llm,memory:createMemory({store,llm,similarity:createSimilarity({embed:llm.embed})})})
+const library=createLibrary({dir:e.COMPANION_BOOKS||dir+'books',embed:llm.embed})
+const companion=createCompanion({store,llm,library,memory:createMemory({store,llm,similarity:createSimilarity({embed:llm.embed})})})
 function valid(req){
  return (lan?[host]:[host,'localhost']).includes(req.headers.host?.split(':')[0])&&
  req.headers.origin===(lan?'https://':'http://')+req.headers.host&&req.headers.host.endsWith(':'+port)
 }
 const authorized=req=>!lan||req.headers.cookie?.split('; ').includes('companion='+token)
-const prefs=data=>({name:cleanName(data?.name),mode:modeOf(data)})
+const prefs=data=>({name:cleanName(data?.name),mode:modeOf(data),search:data?.search!==false})
 // Every API call is a same-origin JSON POST. A thrown number is the HTTP status to answer with.
 const api={
  '/api/open':data=>companion.open(prefs(data)),
@@ -32,6 +35,16 @@ const api={
   const message=typeof data?.message==='string'?data.message.trim().slice(0,1500):''
   if(!message)throw 400
   return companion.reply(message,prefs(data),{signal})
+ },
+ '/api/persona':async data=>{
+  if(data?.op==='set')await companion.setPersona(data.persona)
+  else if(data?.op!=='get')throw 400
+  return {persona:companion.persona(),...personaOptions}
+ },
+ '/api/book':async data=>{
+  if(data?.op==='read')await companion.setReading({book:data.book,upTo:data.upTo})
+  else if(data?.op!=='list')throw 400
+  return companion.books()
  },
  '/api/memory':async data=>{
   if(data?.op==='remove'&&typeof data.id==='string')await companion.remove(data.id)
@@ -64,7 +77,7 @@ server.on('request',async(req,res)=>{
  if(!authorized(req))return res.writeHead(403).end()
  if(req.method==='POST'&&Object.hasOwn(api,req.url))return call(req,res)
  const p=req.url.split('?')[0]
- if(!['/','/app.js','/island.js','/style.css','/voice.js'].includes(p))return res.writeHead(404).end()
+ if(!['/','/app.js','/style.css','/voice.js'].includes(p))return res.writeHead(404).end()
  res.setHeader('Content-Type',({"/":"text/html","/style.css":"text/css"}[p]||'text/javascript')+'; charset=utf-8')
  res.end(await readFile(new URL('./web'+(p==='/'?'/index.html':p),import.meta.url)))
 })
@@ -76,7 +89,7 @@ server.on('upgrade',(req,socket,head)=>{
 hub.on('connection',client=>{
  if(!e.AZURE_OPENAI_API_KEY||!e.AZURE_OPENAI_LIVE_WS_URL)return client.close(1011)
  const live=new WS(e.AZURE_OPENAI_LIVE_WS_URL,{headers:{'api-key':e.AZURE_OPENAI_API_KEY},handshakeTimeout:10000})
- let i=0,ready=false,idleTimer,idleSeconds=90
+ let i=0,ready=false,idleTimer,idleSeconds=90,search=true
  function close(){client.close();live.terminate()}
  const timer=setTimeout(close,20*60*1000)
  function resetIdle(){
@@ -90,7 +103,7 @@ hub.on('connection',client=>{
  // instructions steer the live model, thinking is silent context, commentary is spoken. Each is capped at 500 tokens.
  const append=(kind,content,delegation_id=null)=>send(kind+'.append',{delegation_id,content})
  // The live model starts with the same memory and conversation context a text turn gets.
- live.on('open',()=>companion.voiceStart().then(instructions=>send('start',{session:{model:e.AZURE_OPENAI_LIVE_DEPLOYMENT,instructions,audio:{output:{voice:'marin'}}}}),close))
+ live.on('open',()=>companion.voiceStart().then(instructions=>send('start',{session:{model:e.AZURE_OPENAI_LIVE_DEPLOYMENT,instructions,audio:{output:{voice:companion.persona().voice}},delegation:{type:'client'}}}),close))
  client.on('message',(d,binary)=>{
   if(!ready)return
   if(binary&&d.length%2===0)return send('input_audio.append',{audio:d.toString('base64')})
@@ -100,7 +113,7 @@ hub.on('connection',client=>{
    if([30,60,90,120,180,300].includes(data.idle))idleSeconds=data.idle
    resetIdle()
   }
-  if(data?.mode)append('instructions','最新聊天偏好：'+preferenceLine(data))
+  if(data?.mode){search=data.search!==false;append('instructions','最新聊天偏好：'+preferenceLine(data))}
   if(typeof data?.line==='string'&&data.line)append('commentary',data.line.slice(0,120))
  })
  live.on('message',data=>{
@@ -110,8 +123,8 @@ hub.on('connection',client=>{
   if(m.type==='session.started'){ready=true;resetIdle()}
   if(m.type==='session.closed'&&m.reason==='content'&&client.readyState===1)client.send(JSON.stringify({type:'session.filtered'}))
   if(m.type==='session.input_transcript.delta'&&/[\p{L}\p{N}]/u.test(m.delta||''))resetIdle()
-  // The live model asked its client for help: answer aloud with what memory holds on the topic.
-  if(m.type==='session.delegation.created'&&m.delegation?.target==='client')companion.voiceLookup().then(text=>append('commentary',text,m.delegation.id),()=>{})
+  // The live model handed a request to its backend: the text model answers it (memory, web search), and the result is said aloud.
+  if(m.type==='session.delegation.created'&&m.delegation?.target==='client')companion.voiceDelegate({search}).then(text=>append('commentary',text,m.delegation.id),()=>{})
   // Each finished user turn goes through the observer and memory; the results reach the live model mid-call.
   const role={'session.input_transcript.delta':'user','session.output_transcript.delta':'assistant'}[m.type]
   if(role)companion.voiceDelta(role,m.delta||'')?.then(hint=>{

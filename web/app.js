@@ -1,4 +1,3 @@
-import './island.js'
 import {connect} from './voice.js'
 const $=s=>document.querySelector(s)
 const icons={
@@ -13,12 +12,15 @@ const icons={
  shuffle:'M3 6h3c5 0 7 12 12 12h3m-3-3 3 3-3 3M3 18h3q2 0 4-3m4-6q2-3 4-3h3m-3-3 3 3-3 3',
  send:'M12 20V4M5 11l7-7 7 7',
  end:'M6 6h12v12H6Z',
- bookmark:'M6 3h12v18l-6-4-6 4Z'
+ bookmark:'M6 3h12v18l-6-4-6 4Z',
+ face:'M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M9 10h.01M15 10h.01M8.5 14.5q3.5 3 7 0',
+ book:'M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5ZM4 20.5A2.5 2.5 0 0 0 6.5 21H20M8.5 8h7',
+ menu:'M4 7h16M4 12h16M4 17h16'
 }
 const icon=name=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+icons[name]+'"/></svg>'
 document.querySelectorAll('[data-icon]').forEach(el=>el.innerHTML=icon(el.dataset.icon))
 $('#bars').innerHTML=[15,33,60,43,88,67,45,63,36,21,11].map((height,i)=>'<b style="height:'+height+'%;animation-delay:-'+(i*137)+'ms"></b>').join('')
-const prefs={name:'',idle:90,mode:'casual',proactive:true,...JSON.parse(localStorage.getItem('companion.options')||'{}')}
+const prefs={name:'',idle:90,mode:'casual',proactive:true,search:true,...JSON.parse(localStorage.getItem('companion.options')||'{}')}
 const save=()=>localStorage.setItem('companion.options',JSON.stringify(prefs))
 const hints={casual:'聊聊生活里的小事，或是心里放不下的事。',listen:'慢慢说，我会先听你讲，不急着给建议。',think:'从最困扰你的那一点说起，我们一起理一理。'}
 const topics={
@@ -34,7 +36,7 @@ function topic(){
 }
 let messages=[],voice,phase='off',generation=0,request,muted=false,parts={}
 // opener: something the server suggests asking about. lastTrace: what the last text turn was built from.
-let opener='',lastTrace=null,opening=0,armed=false
+let opener='',lastTrace=null,opening=0,armed=false,companion='听屿'
 async function post(path,data,signal){
  const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal})
  if(!r.ok)throw Error()
@@ -64,7 +66,8 @@ function add(role,content,fragment=false){
   messages.push({role,content})
   const div=document.createElement('div')
   div.className=role
-  div.textContent=content
+  if(role==='assistant'&&!fragment)rich(div,content)
+  else div.textContent=content
   log.append(div)
   if(fragment)parts[role]={node:div,entry:messages.at(-1),time:Date.now()}
  }
@@ -73,11 +76,28 @@ function add(role,content,fragment=false){
  log.hidden=false
  log.scrollTop=log.scrollHeight
 }
+// Replies that used web search cite sources as Markdown links; show them as real links.
+function rich(node,text){
+ text=text.replace(/\*\*/g,'')
+ let last=0
+ for(const m of text.matchAll(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g)){
+  node.append(text.slice(last,m.index))
+  const link=el('a',m[1])
+  link.href=m[2];link.target='_blank';link.rel='noopener noreferrer'
+  node.append(link)
+  last=m.index+m[0].length
+ }
+ node.append(text.slice(last))
+}
 function update(){
  $('#hello').textContent=opener||hints[prefs.mode]
  document.querySelectorAll('[data-mode]').forEach(el=>el.setAttribute('aria-pressed',el.dataset.mode===prefs.mode))
- $('#call').innerHTML=phase==='off'?icon('mic')+'开始语音聊天':icon('end')+(phase==='pending'?'取消连接':'结束对话')
+ const calling=phase==='off'?'开始语音聊天':phase==='pending'?'取消连接':'结束对话'
+ $('#call').innerHTML=icon(phase==='off'?'mic':'end')+'<span>'+calling+'</span>'
+ $('#call').title=calling
+ $('#call').setAttribute('aria-label',calling)
  $('#call').classList.toggle('live',phase!=='off')
+ document.body.classList.toggle('voice',phase!=='off')
  $('#call').disabled=!!request
  $('#composer').hidden=phase!=='off'
  $('#mute').hidden=phase!=='live'
@@ -132,6 +152,7 @@ async function begin(){
  opener=''
  try{
   const r=await post('/api/open',prefs)
+  companion=r.name||companion
   if(current===opening&&!messages.length&&phase==='off'){opener=r.opener||'';update()}
  }catch{}
 }
@@ -149,7 +170,7 @@ function safety(info){
 function event(type,delta,m){
  if(type==='session.started'){
   phase='live';startedAt=Date.now();clock=setInterval(tick,1000);update();activity()
-  send({...prefs,line:opener||(prefs.name?prefs.name+'，':'')+'你好，我是听屿。'+(prefs.proactive?topic():hints[prefs.mode])})
+  send({...prefs,line:opener||(prefs.name?prefs.name+'，':'')+'你好，我是'+companion+'。'+(prefs.proactive?topic():hints[prefs.mode])})
   opener=''
   schedule()
  }else if(type==='session.idle')stop('无互动，语音已断开。')
@@ -180,7 +201,7 @@ $('#connect').onclick=async()=>{
 }
 $('#call').onclick=()=>phase==='off'?$('#consent').showModal():stop('语音已结束。')
 $('#mute').onclick=()=>{muted=!muted;voice.mute(muted);schedule();update()}
-$('#topic').onclick=()=>{
+$('#topicLink').onclick=$('#topic').onclick=()=>{
  const line=topic()
  if(phase==='live'){paused=false;nudged=false;send({line});schedule()}
  else add('assistant',line)
@@ -213,17 +234,18 @@ function apply(){
 }
 document.querySelectorAll('[data-mode]').forEach(el=>el.onclick=()=>{prefs.mode=el.dataset.mode;apply();if(messages.length)notice(hints[prefs.mode])})
 $('#prefs').onclick=()=>{
- $('#name').value=prefs.name;$('#idle').value=prefs.idle;$('#proactive').checked=prefs.proactive
+ $('#name').value=prefs.name;$('#modeSelect').value=prefs.mode;$('#idle').value=prefs.idle;$('#proactive').checked=prefs.proactive;$('#search').checked=prefs.search
  $('#settings').showModal()
 }
 $('#config').onsubmit=ev=>{
  ev.preventDefault()
  prefs.name=$('#name').value.trim().replace(/[^\p{L} ·-]/gu,'')
- prefs.idle=Number($('#idle').value);prefs.proactive=$('#proactive').checked
+ prefs.mode=$('#modeSelect').value;prefs.idle=Number($('#idle').value);prefs.proactive=$('#proactive').checked;prefs.search=$('#search').checked
  $('#settings').close();apply()
 }
 $('#privacy').onclick=()=>$('#info').showModal()
-$('.mark').ariaHidden='true'
+// Every menu entry opens a dialog; the menu closes first.
+$('#menu').addEventListener('click',()=>$('#menu').hidePopover())
 document.querySelectorAll('.cancel').forEach(b=>b.onclick=()=>b.closest('dialog').close())
 $('#reset').onclick=()=>{if(messages.length||phase!=='off'||message.value)$('#confirm').showModal();else message.focus()}
 $('#clear').onclick=()=>{
@@ -275,6 +297,82 @@ $('#wipe').onclick=()=>{
  if(!armed){armed=true;$('#wipe').textContent='确认清除全部记忆';return}
  disarm();memoryOp({op:'wipe'})
 }
+// Persona: name, manner, extra notes and voice. Stored on the server, so every device and the voice call share it.
+function showPersona(r){
+ const p=r.persona
+ $('#personaName').value=p.name
+ $('#personaCustom').value=p.custom
+ $('#personaVoice').replaceChildren(...r.voices.map(v=>{const o=el('option',v[0].toUpperCase()+v.slice(1));o.value=v;return o}))
+ $('#personaVoice').value=p.voice
+ const legend=$('#personaStyles legend')
+ $('#personaStyles').replaceChildren(legend,...r.styles.map(s=>{
+  const label=el('label'),radio=el('input'),words=el('span')
+  radio.type='radio';radio.name='style';radio.value=s.id;radio.checked=s.id===p.style
+  words.append(el('b',s.label),el('small',s.text))
+  label.append(radio,words)
+  return label
+ }))
+}
+// Reading a book together: which book, and how far the reader has got (so that nothing later is given away).
+// Books are imported on the server's machine with `npm run import-book`.
+let shelf=[]
+function bookChoice(){
+ const id=$('#bookList input:checked')?.value||''
+ const book=shelf.find(b=>b.id===id)
+ $('#bookProgress').hidden=!book
+ if(!book)return null
+ document.querySelectorAll('#book .unit').forEach(n=>n.textContent=book.unit)
+ $('#bookUpTo').max=book.chapters
+ $('#bookUpTo').disabled=$('#bookAll').checked
+ return book
+}
+function showBooks(r){
+ shelf=r.books
+ const option=(id,title,note)=>{
+  const label=el('label'),radio=el('input'),words=el('span')
+  radio.type='radio';radio.name='book';radio.value=id;radio.checked=id===(r.reading?.id||'')
+  radio.onchange=()=>{const b=bookChoice();if(b){$('#bookAll').checked=true;$('#bookUpTo').value=b.chapters;bookChoice()}}
+  words.append(el('b',title),el('small',note))
+  label.append(radio,words)
+  return label
+ }
+ $('#bookList').replaceChildren($('#bookList legend'),option('','不共读','照常聊天'),...shelf.map(b=>option(b.id,'《'+b.title+'》','共 '+b.chapters+' '+b.unit+'，约 '+Math.round(b.chars/10000)+' 万字')))
+ $('#bookHint').textContent=shelf.length?'聊到书里的内容时，它会去翻原文并说明出处。只设到读过的地方，它就不会剧透后面的情节。':'还没有导入书。在运行听屿的电脑上，进入项目目录运行 npm run import-book -- 文本文件 书名。'
+ const total=shelf.find(b=>b.id===r.reading?.id)?.chapters
+ $('#bookAll').checked=!r.reading||r.reading.upTo>=total
+ $('#bookUpTo').value=r.reading?.upTo||''
+ bookChoice()
+}
+$('#bookAll').onchange=bookChoice
+$('#bookOpen').onclick=async()=>{
+ try{showBooks(await post('/api/book',{op:'list'}));$('#book').showModal()}catch{notice('暂时无法读取书架。')}
+}
+$('#bookForm').onsubmit=async ev=>{
+ ev.preventDefault()
+ const book=bookChoice()
+ const upTo=book&&!$('#bookAll').checked?Math.min(Math.max(Math.trunc($('#bookUpTo').value)||book.chapters,1),book.chapters):undefined
+ try{
+  const r=await post('/api/book',{op:'read',book:book?.id||'',upTo})
+  $('#book').close()
+  notice(r.reading?'开始共读《'+r.reading.title+'》'+(r.reading.upTo<r.reading.total?'，读到第 '+r.reading.upTo+' '+r.reading.unit+'。':'。'):'已停止共读。')
+ }catch{notice('保存失败，请稍后再试。')}
+}
+$('#personaOpen').onclick=async()=>{
+ try{showPersona(await post('/api/persona',{op:'get'}));$('#persona').showModal()}catch{notice('暂时无法读取人设。')}
+}
+$('#personaReset').onclick=()=>{
+ $('#personaName').value='听屿';$('#personaCustom').value='';$('#personaVoice').value='marin'
+ $('#personaStyles input[value=warm]').checked=true
+}
+$('#personaForm').onsubmit=async ev=>{
+ ev.preventDefault()
+ const persona={name:$('#personaName').value,style:$('#personaStyles input:checked')?.value,custom:$('#personaCustom').value,voice:$('#personaVoice').value}
+ try{
+  const r=await post('/api/persona',{op:'set',persona})
+  companion=r.persona.name
+  $('#persona').close();notice('人设已更新。')
+ }catch{notice('保存失败，请稍后再试。')}
+}
 $('#xrayOpen').onclick=()=>{
  const body=$('#xrayBody'),t=lastTrace
  body.replaceChildren()
@@ -282,12 +380,15 @@ $('#xrayOpen').onclick=()=>{
  else{
   const o=t.observation,list=el('dl')
   for(const [name,value] of [
+   ['人设',t.persona],
+   ...(t.book?[['共读','《'+t.book.title+'》'+(t.book.upTo<t.book.total?'，读到第 '+t.book.upTo+' '+t.book.unit:'，全书')],['原文片段',t.withoutPassages?'被平台内容过滤拦下，这一轮没有带原文':t.book.passages.length?(t.book.located?'':'（模型定位失败，仅按索引检索）\n')+t.book.passages.map(p=>p.heading+'：'+p.text+'…').join('\n'):'这一轮没有用到']]:[]),
    ['聊天方式',{casual:'随便聊聊',listen:'听我说',think:'理清思路'}[t.mode]],
+   ['联网查询',t.limited?'超出了模型部署的每分钟额度，这一轮没有联网':t.searched?'这一轮搜索了网络':t.search?'可用，这一轮没有用到':'未启用'],
    ['观察到的状态',o?o.tone+' · 需要'+o.need+' · 风险 '+o.risk+(o.source==='model'?'':'（未取得模型判断）'):'无'],
    ['取回的记忆',t.memories.length?t.memories.map(m=>m.text+'（相关度 '+m.sim+'）').join('\n'):t.memoryEnabled?'没有相关的记忆':'记忆已关闭'],
    ['还带上了',[t.profile&&'画像',t.episode&&'上次聊天的概括',t.summary&&'这次对话较早部分的摘要'].filter(Boolean).join('、')||'无'],
    ['对话原文',t.recentTurns+' 条'],
-   ['提示词长度',t.instructionChars+' 字'],
+   ['提示词长度',t.instructionChars+' 字'+(t.tokens?.input?'，共 '+t.tokens.input+' token，其中 '+t.tokens.cached+' 来自缓存':'')],
    ['耗时','观察与检索 '+t.ms.prepare+' 毫秒，回复 '+t.ms.reply+' 毫秒'],
    ...(t.blocked?[['平台过滤','这一轮的回复被平台的内容过滤拦截，显示的是预设文案']]:[])
   ])list.append(el('dt',name),el('dd',value))

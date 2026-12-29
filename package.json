@@ -6,7 +6,8 @@
   "scripts": {
     "start": "node server.mjs",
     "lan": "COMPANION_HOST=$(ipconfig getifaddr en0) PORT=4444 node server.mjs",
-    "test": "node --test"
+    "test": "node --test",
+    "import-book": "node scripts/import-book.mjs"
   },
   "keywords": [],
   "author": "",

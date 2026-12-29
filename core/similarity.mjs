@@ -53,7 +53,7 @@ export function createSimilarity({embed = null} = {}) {
   if (!embed) return {kind: 'lexical', threshold: 0.12, sameTopic: 0.3, rank: async (query, items) => lexicalScores(query, items)}
   return {
     kind: 'embedding',
-    threshold: 0.3,
+    threshold: 0.35,
     sameTopic: 0.6,
     // Vectors are cached on the item, keyed by the text they were made from.
     async rank(query, items) {

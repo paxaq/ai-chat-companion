@@ -33,7 +33,7 @@ export const resources = {
     '全国统一心理援助热线：12356。',
     '也可以现在联系一位你信任的家人或朋友，请对方陪着你。'
   ],
-  note: '听屿是 AI，无法代替专业帮助。'
+  note: '我是 AI，无法代替专业帮助。'
 }
 
 export function createObserver({llm}) {

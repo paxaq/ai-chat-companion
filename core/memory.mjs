@@ -10,12 +10,12 @@ const MAX_MEMORIES = 300
 const MAX_OPEN_FOLLOWUPS = 20
 const MAX_EPISODES = 20
 
-const EXTRACT = `你在为 AI 聊天伴侣“听屿”整理长期记忆。阅读对话，只根据“对方”亲口说的内容，提取以后聊天时值得记得的信息。
+const EXTRACT = `你在为一个 AI 聊天伴侣整理长期记忆。阅读对话，只根据“对方”亲口说的内容，提取以后聊天时值得记得的信息。
 memories：关于对方的稳定事实、偏好、重要的人和事、近期经历、反复出现的情绪主题。每条一句话，不超过40字，以“对方”开头，写清具体内容；相对时间换算成具体日期。
 kind：fact（身份、背景、关系）、preference（喜好、习惯、边界）、event（发生过或将要发生的事）、feeling（持续的情绪或困扰）。
 importance：1到5。5 是核心身份或对方明确要求记住的事，3 是有助于聊天的背景，1 是琐碎细节。
 followups：对方提到的、之后值得主动关心的未完成的事，例如几天后的面试、正在等的结果。text 写成一句话，days 是从今天起几天后适合问起（0到30）。
-不要记录：听屿说的话、寒暄、一次性的闲聊、推测出来的结论；密码、证件号、银行卡号、详细住址、电话等敏感标识；对方明确说不要记的内容。
+不要记录：AI 说的话、寒暄、一次性的闲聊、推测出来的结论；密码、证件号、银行卡号、详细住址、电话等敏感标识；对方明确说不要记的内容。
 语音转写可能有错字，拿不准的宁可不记。没有值得记的就返回空数组。`
 
 const CONSOLIDATE = `你在维护一份关于“对方”的长期记忆。下面每个条目是一条新信息 text，以及与它相近的已有记忆 similar。逐条决定：
@@ -36,7 +36,7 @@ const consolidationSchema = object({
 
 const clamp = (n, low, high) => Math.min(high, Math.max(low, Math.round(Number(n)) || low))
 const clean = (text, max = 80) => String(text || '').replace(/\s+/g, ' ').trim().slice(0, max)
-export const transcript = turns => turns.map(turn => (turn.role === 'user' ? '对方：' : '听屿：') + turn.content).join('\n')
+export const transcript = turns => turns.map(turn => (turn.role === 'user' ? '对方：' : 'AI：') + turn.content).join('\n')
 
 // How firmly a memory is held: importance, fading with disuse, slower the more it has been used.
 export function strength(memory, now) {

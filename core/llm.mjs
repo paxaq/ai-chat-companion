@@ -1,5 +1,7 @@
 // Thin client for the Azure OpenAI Responses and embeddings APIs.
 // Errors carry only a status and code (for example content_filter), never request or response text.
+export const DIMENSIONS = 512
+
 export function createLLM({baseUrl, key, model, embeddingModel = '', fetchImpl = fetch}) {
   const url = path => baseUrl.replace(/\/?$/, '/') + path
   const headers = {'api-key': key, 'Content-Type': 'application/json'}
@@ -17,26 +19,28 @@ export function createLLM({baseUrl, key, model, embeddingModel = '', fetchImpl =
     const json = await post('responses', {model, store: false, ...body}, options)
     const text = json.output?.flatMap(item => item.content || []).find(part => part.type === 'output_text')?.text
     if (!text) throw new Error('LLM empty')
-    return text
+    // tokens: how much was sent, and how much of it the platform served from its prompt cache.
+    return {text, searched: json.output.some(item => item.type === 'web_search_call'), tokens: {input: json.usage?.input_tokens || 0, cached: json.usage?.input_tokens_details?.cached_tokens || 0}}
   }
 
   return {
-    // The conversational reply.
-    text({instructions, input, signal, timeout = 40000}) {
-      return respond({instructions, input}, {signal, timeout})
+    // The conversational reply: {text, searched}. With `search`, the model may look things up on the web.
+    text({instructions, input, search = false, signal, timeout = 40000}) {
+      return respond({instructions, input, ...(search ? {tools: [{type: 'web_search'}]} : {})}, {signal, timeout})
     },
     // A structured side task (observer, extraction, summaries).
     async json({instructions, input, schema, name, effort = 'low', timeout = 20000}) {
-      const text = await respond({
+      const {text} = await respond({
         instructions, input, reasoning: {effort},
         text: {format: {type: 'json_schema', name, strict: true, schema}}
       }, {timeout})
       try { return JSON.parse(text) } catch { throw new Error('LLM invalid json') }
     },
-    // Optional: only when an embedding deployment is configured.
-    embed: embeddingModel ? async texts => {
-      const json = await post('embeddings', {model: embeddingModel, input: texts}, {timeout: 15000})
-      return json.data.map(row => row.embedding)
+    // Optional: only when an embedding deployment is configured. Vectors are shortened and rounded,
+    // since they are kept on disk next to the text they stand for.
+    embed: embeddingModel ? async (texts, {timeout = 15000} = {}) => {
+      const json = await post('embeddings', {model: embeddingModel, input: texts, dimensions: DIMENSIONS}, {timeout})
+      return json.data.map(row => row.embedding.map(x => Math.round(x * 1e5) / 1e5))
     } : null
   }
 }

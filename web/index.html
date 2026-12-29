@@ -2,47 +2,55 @@
 <html lang="zh-CN">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
 <title>听屿 · AI 聊天伴侣</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/style.css">
-<canvas aria-hidden="true"></canvas>
 <header>
- <div id="brand"><span class="mark" data-icon="wave"></span>听屿 <small>AI 聊天伴侣</small></div>
- <div class="row"><button id="reset" title="新对话" aria-label="新对话"><i data-icon="plus"></i><span>新对话</span></button><button id="memoryOpen" title="听屿记得的事" aria-label="听屿记得的事"><i data-icon="bookmark"></i><span>记忆</span></button><button id="prefs" aria-label="聊天设置" title="聊天设置"><i data-icon="settings"></i></button></div>
+ <div id="brand">听屿</div>
+ <button id="menuOpen" popovertarget="menu" aria-label="菜单" title="菜单"><i data-icon="menu"></i></button>
 </header>
+<div id="menu" popover>
+ <button id="reset">新对话</button>
+ <button id="topicLink">找个话题</button>
+ <hr>
+ <button id="memoryOpen">记忆</button>
+ <button id="bookOpen">共读</button>
+ <button id="personaOpen">人设</button>
+ <button id="prefs">聊天设置</button>
+ <hr>
+ <button id="privacy">隐私说明</button>
+ <button id="xrayOpen">上下文透视</button>
+</div>
 <main>
- <div id="orb" aria-hidden="true"><div id="bars"></div></div>
  <section id="intro">
   <h1>今天，想聊点什么？</h1>
   <p id="hello">聊聊生活里的小事，或是心里放不下的事。</p>
  </section>
  <section id="log" hidden aria-label="本次对话" role="log"></section>
- <div id="modes" aria-label="聊天方式">
-  <button data-mode="casual"><i data-icon="chat"></i>随便聊聊</button>
-  <button data-mode="listen"><i data-icon="heart"></i>听我说</button>
-  <button data-mode="think"><i data-icon="bulb"></i>理清思路</button>
- </div>
  <div class="controls">
-  <div id="voiceState" hidden></div>
-  <div class="row">
+  <div id="status"><div id="bars" aria-hidden="true"></div><div id="voiceState" hidden></div></div>
+  <div class="row" id="bar">
+   <form id="composer"><input id="message" aria-label="输入消息" placeholder="说点什么" maxlength="1200" autocomplete="off"><button id="send" aria-label="发送" disabled><i data-icon="send"></i></button></form>
    <button id="mute" hidden></button>
-   <button id="call"><i data-icon="mic"></i>开始语音聊天</button>
-   <button id="topic"><i data-icon="shuffle"></i>找个话题</button>
+   <button id="call"></button>
+   <button id="topic">换个话题</button>
   </div>
-  <form id="composer"><input id="message" aria-label="输入消息" placeholder="也可以打字聊聊…" maxlength="1200" autocomplete="off"><button id="send" aria-label="发送" disabled><i data-icon="send"></i></button></form>
  </div>
  <div id="notice" role="status"></div>
 </main>
-<footer>听屿是 AI，回复可能有误 <b>·</b> <button id="privacy">隐私说明</button> <b>·</b> <button id="xrayOpen">上下文透视</button></footer>
+<footer>听屿是 AI，回复可能有误</footer>
 <dialog id="settings"><form id="config">
  <h2>聊天设置</h2>
  <label>怎么称呼你<input id="name" placeholder="昵称（可选）" maxlength="20" autocomplete="off"></label>
+ <label>聊天方式<select id="modeSelect"><option value="casual">随便聊聊</option><option value="listen">听我说</option><option value="think">理清思路</option></select></label>
  <label>语音无互动后自动断开<select id="idle"><option value="30">30 秒</option><option value="60">1 分钟</option><option value="90">90 秒</option><option value="120">2 分钟</option><option value="180">3 分钟</option><option value="300">5 分钟</option></select></label>
  <label class="check"><input type="checkbox" id="proactive">安静一会儿后，听屿主动接话</label>
+ <label class="check"><input type="checkbox" id="search">需要时联网查询最新信息</label>
  <p>“听我说”模式会留出安静的时间。语音通话最长 20 分钟，切到后台时自动断开。</p>
  <div class="row"><button type="button" class="cancel">取消</button><button class="primary">保存设置</button></div>
 </form></dialog>
-<dialog id="info"><h2>隐私说明</h2><p>语音聊天会将麦克风音频、昵称和聊天偏好发送给 Azure OpenAI。文字聊天会发送昵称、偏好和这次对话的内容，可能包含语音转写。开启记忆时，相关的记忆也会随对话一起发送。</p><p>应用不保存录音和聊天原文。开启记忆后，听屿会把从对话中整理出的要点、每次聊天的一句话概括和想问起的事保存在这台电脑上，你可以在“记忆”里查看、逐条删除、全部清除或关闭。浏览器仅保留昵称与偏好。云端处理遵循所用 Azure 服务的数据政策，请勿输入敏感信息。</p><button class="cancel primary">知道了</button></dialog>
+<dialog id="info"><h2>隐私说明</h2><p>语音聊天会将麦克风音频、昵称和聊天偏好发送给 Azure OpenAI。文字聊天会发送昵称、偏好和这次对话的内容，可能包含语音转写。开启记忆时，相关的记忆也会随对话一起发送。开启联网查询时，模型拟定的搜索词会发给搜索服务。共读一本书时，书的章节概括和相关的原文片段也会随对话一起发送。</p><p>应用不保存录音和聊天原文。开启记忆后，听屿会把从对话中整理出的要点、每次聊天的一句话概括和想问起的事保存在这台电脑上，你可以在“记忆”里查看、逐条删除、全部清除或关闭。浏览器仅保留昵称与偏好。云端处理遵循所用 Azure 服务的数据政策，请勿输入敏感信息。</p><button class="cancel primary">知道了</button></dialog>
 <dialog id="consent"><h2>开启语音聊天</h2><p>麦克风音频、昵称和聊天偏好将发送至 Azure OpenAI。应用不保存录音。你可以随时静音或结束，切到后台会自动断开。</p><p>接通时，听屿会带上这次对话里之前的文字和相关的记忆。通话中的转写会和文字聊天一样用于整理记忆。</p><div class="row"><button class="cancel">取消</button><button id="connect" class="primary">允许并连接</button></div></dialog>
 <dialog id="confirm"><h2>开始新对话？</h2><p>将断开当前连接并清空本页对话，昵称与偏好不变。</p><div class="row"><button class="cancel">取消</button><button id="clear" class="primary">新对话</button></div></dialog>
 <dialog id="memory">
@@ -52,6 +60,25 @@
  <div id="memoryBody"></div>
  <div class="row"><button type="button" id="wipe">全部清除</button><button type="button" class="cancel primary">关闭</button></div>
 </dialog>
+<dialog id="persona"><form id="personaForm">
+ <h2>设定人设</h2>
+ <label>名字<input id="personaName" maxlength="12" autocomplete="off"></label>
+ <fieldset id="personaStyles"><legend>说话风格</legend></fieldset>
+ <label>补充设定<textarea id="personaCustom" maxlength="400" placeholder="可选。例如：喜欢用比喻；对摄影和徒步很感兴趣；不要用“亲”称呼我。"></textarea></label>
+ <label>语音音色<select id="personaVoice"></select></label>
+ <p>文字聊天从下一条消息起生效，语音在下次接通时生效。无论怎么设定，它都会说明自己是 AI，不会假装有真人经历或专业资质。</p>
+ <div class="row"><button type="button" id="personaReset">恢复默认</button><span><button type="button" class="cancel">取消</button><button class="primary">保存</button></span></div>
+</form></dialog>
+<dialog id="book"><form id="bookForm">
+ <h2>共读一本书</h2>
+ <fieldset id="bookList"><legend>选一本书</legend></fieldset>
+ <div id="bookProgress">
+  <label>读到第几<span class="unit">章</span><input type="number" id="bookUpTo" min="1" inputmode="numeric"></label>
+  <label class="check"><input type="checkbox" id="bookAll">已经读完，或不介意剧透</label>
+ </div>
+ <p id="bookHint"></p>
+ <div class="row"><button type="button" class="cancel">取消</button><button class="primary">保存</button></div>
+</form></dialog>
 <dialog id="xray"><h2>上下文透视</h2><p>上一轮文字回复时，听屿实际拿到了哪些信息。</p><div id="xrayBody"></div><div class="row"><button class="cancel primary">关闭</button></div></dialog>
 <script type="module" src="/app.js"></script>
 </html>
